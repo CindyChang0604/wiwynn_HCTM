@@ -56,6 +56,20 @@ def sample() -> dict[str, int]:
     return out
 
 
+def count_rows(z: zipfile.ZipFile, member: str) -> int:
+    """Count ``<row `` tags while streaming the sheet in 1 MB chunks. The tail
+    of each chunk is carried into the next, so a tag split across a chunk
+    boundary is still counted (without the carry, 450,000 rows counted as
+    449,998: see AI_USAGE.md)."""
+    rows, tail = 0, b""
+    with z.open(member) as sheet:
+        for chunk in iter(lambda: sheet.read(1 << 20), b""):
+            buf = tail + chunk
+            rows += buf.count(b"<row ")
+            tail = buf[-4:]  # shorter than the tag: never counted twice
+    return rows
+
+
 def mb(n: int | None) -> str:
     return "n/a" if n is None else f"{n / 1024 / 1024:.0f} MB"
 
@@ -102,8 +116,7 @@ async def main() -> None:
 
     with zipfile.ZipFile(path) as z:
         names = z.namelist()
-        with z.open("xl/worksheets/sheet3.xml") as sheet:
-            rows = sum(chunk.count(b"<row ") for chunk in iter(lambda: sheet.read(1 << 20), b""))
+        rows = count_rows(z, "xl/worksheets/sheet3.xml")
     size = os.path.getsize(path)
     os.remove(path)
     print(f"event {args.event}: {rows - 1:,} order rows, {size / 1024 / 1024:.1f} MB file, "
