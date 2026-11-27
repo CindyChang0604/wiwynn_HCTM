@@ -1,0 +1,128 @@
+# One command starts everything:  docker compose up -d --build
+# Then open http://localhost:8080  (API docs: http://localhost:8080/api/v1/docs)
+#
+# All settings have working defaults; copy .env.example to .env to override.
+
+name: hctm
+
+x-backend: &backend
+  build:
+    context: ./backend
+    target: base
+  image: hctm-backend:latest
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hctm}:${POSTGRES_PASSWORD:-hctm}@postgres:5432/${POSTGRES_DB:-hctm}
+    REDIS_URL: redis://redis:6379/0
+    PAYMENT_MOCK_URL: http://payment-mock:9000
+    PAYMENT_CALLBACK_URL: http://proxy/api/v1/payments/callback
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hctm}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hctm}
+      POSTGRES_DB: ${POSTGRES_DB:-hctm}
+    command: >
+      postgres
+      -c max_connections=${POSTGRES_MAX_CONNECTIONS:-300}
+      -c shared_buffers=256MB
+      -c synchronous_commit=on
+    ports:
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hctm} -d ${POSTGRES_DB:-hctm}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "${REDIS_HOST_PORT:-6380}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  # One-shot: apply migrations, then create the seed accounts.
+  migrate:
+    <<: *backend
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    deploy:
+      # Several replicas prove ordering and metrics hold across instances.
+      replicas: ${API_REPLICAS:-2}
+      resources:
+        limits:
+          # F5-04: the 500k-order Excel export must fit in 512MB.
+          memory: 512M
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker.main"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
+
+  payment-mock:
+    build: ./services/payment-mock
+    image: hctm-payment-mock:latest
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PAYMENT_CALLBACK_URL: http://proxy/api/v1/payments/callback
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/healthz', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  proxy:
+    image: nginx:1.27-alpine
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+    volumes:
+      - ./proxy/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./proxy/html:/usr/share/nginx/html:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      payment-mock:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
