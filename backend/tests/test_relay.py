@@ -128,3 +128,30 @@ async def test_import_progress_is_pushed_live(client, make_user, login, subscrib
     msgs = await drain(2)
     assert [m["type"] for m in msgs] == ["import_progress", "import_progress"]
     assert msgs[-1]["status"] == "succeeded" and msgs[-1]["inserted_rows"] == 2
+
+
+async def test_crash_between_publish_and_mark_only_duplicates(client, shop, subscriber, db):
+    """kill -9 after Redis accepted a batch but before published_at was saved:
+    the restarted relay sends the batch again. Same seq, so clients drop it and
+    nothing is lost (DESIGN.md Q2.1 window 1)."""
+    from redis.asyncio import Redis
+
+    from app.realtime.watch import SeatView
+
+    listen, drain = subscriber
+    await listen(shop["event"])
+    await order(client, shop["h"], shop["event"], {"seat_ids": shop["seats"][:1]})
+    # The crashed relay's half: published, never marked.
+    r = Redis.from_url(get_settings().redis_url, decode_responses=True)
+    for row in await db.fetch("SELECT event_id, payload FROM outbox ORDER BY id"):
+        await r.publish(relay.channel(row["event_id"]), row["payload"])
+    await r.aclose()
+    assert await db.fetchval("SELECT count(*) FROM outbox WHERE published_at IS NULL") == 1
+    # Restart: the outbox row is still unpublished, so it goes out again.
+    assert await relay.relay_once() == 1
+    msgs = await drain(2)
+    assert [m["seq"] for m in msgs] == [1, 1]
+
+    view = SeatView({"seq": 0, "seats": [{"id": shop["seats"][0], "status": "available"}]})
+    assert [view.apply(m) for m in msgs] == ["applied", "duplicate"]
+    assert view.status[shop["seats"][0]] == "held"
