@@ -10,6 +10,7 @@ import asyncio
 from app.imports.worker import run_import_jobs
 from app.orders.idempotency import purge_expired
 from app.orders.service import expire_holds
+from app.payments.reconcile import reconcile_payments
 from app.realtime.relay import relay_outbox
 from app.worker import main as worker_main
 
@@ -22,6 +23,7 @@ def test_required_tasks_are_registered():
     assert tasks["outbox-relay"].run is relay_outbox
     assert tasks["outbox-relay"].interval_seconds <= 0.1  # push latency budget
     assert tasks["expire-holds"].interval_seconds <= 1.0  # seats freed within ~1 s of expiry
+    assert tasks["reconcile-payments"].run is reconcile_payments
 
 
 async def test_task_loop_keeps_running_after_a_failure():

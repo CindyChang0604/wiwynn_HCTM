@@ -67,3 +67,19 @@ async def create_payment(payment_id: str, order_id: int, amount: int, outcome: s
             "Please try again in a moment.",
         ) from exc  # fmt: skip
     return f"{s.payment_public_base_url}/payment-mock/pay/{payment_id}"
+
+
+async def get_payment(payment_id: str) -> dict | None:
+    """Ask the provider for a payment's status (reconciliation). None if the
+    provider has no such payment; AppError 503 if it cannot be reached."""
+    try:
+        r = await _http().get(
+            f"{get_settings().payment_mock_url}/payments/{payment_id}",
+            headers={"X-Request-ID": get_request_id()},
+        )
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise AppError(503, "PAYMENT_PROVIDER_UNAVAILABLE", "Payment provider unavailable") from exc
+    return r.json()

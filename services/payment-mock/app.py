@@ -10,7 +10,9 @@ merchant's ``callback_url``, signed with HMAC-SHA256:
 
 Like a real provider it retries a failed callback (with backoff), and with
 probability PAYMENT_MOCK_DUPLICATE_CALLBACK_RATE sends the same callback
-twice, so the merchant's idempotency is exercised. The originating
+twice, so the merchant's idempotency is exercised. GET /payments/{id} answers
+status queries, which the merchant's reconciliation job uses when a callback
+never arrives. The originating
 X-Request-ID is forwarded on the callback, so one request id traces the
 whole purchase across services.
 """
@@ -30,7 +32,7 @@ from datetime import UTC, datetime
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 INSTANCE = os.getenv("INSTANCE_ID", socket.gethostname())
@@ -144,6 +146,16 @@ async def _deliver(url: str, raw: bytes, rid: str, duplicate: bool) -> None:
                             extra={"request_id": rid})  # fmt: skip
             await asyncio.sleep(0.5 * 2 ** (attempt - 1))
     log.error("callback gave up after %s attempts", CALLBACK_ATTEMPTS, extra={"request_id": rid})
+
+
+@app.get("/payments/{payment_id}")
+async def get_payment(payment_id: str):
+    """Status query, as real providers offer for reconciliation: the merchant
+    asks when a callback never arrived."""
+    p = payments.get(payment_id)
+    if p is None:
+        return JSONResponse({"detail": "unknown payment"}, status_code=404)
+    return p
 
 
 @app.get("/pay/{payment_id}", response_class=HTMLResponse)

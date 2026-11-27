@@ -50,6 +50,12 @@ class Settings(BaseSettings):
     payment_public_base_url: str = "http://localhost:8080"
     payment_callback_url: str = "http://proxy/api/v1/payments/callback"
     payment_callback_secret: str = "change-me-too"
+    # Reconciliation (DESIGN.md Q2.2): ask the provider about payments whose
+    # callback has not arrived after this long; unknown to the provider after
+    # payment_unknown_fail_seconds -> the attempt is marked failed.
+    payment_reconcile_after_seconds: int = 10
+    payment_reconcile_interval_seconds: float = 5.0
+    payment_unknown_fail_seconds: int = 300
 
     # --- Background worker ---
     worker_poll_interval_ms: int = 200
