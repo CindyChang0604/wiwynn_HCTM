@@ -12,6 +12,7 @@
 #   scenario_X.json    the same, plus the per-second timeline
 #   consistency.txt    post-test consistency check (LT-03)
 #   observe_X.md       CPU, DB sessions, wait events, lock waits (D-16)
+#   queries_X.txt      database time per query and table scans (pg_stat_statements)
 #   obs_X/*.csv        raw samples behind observe_X.md
 #
 # Knobs (environment): LT_VUS (3000), LT_SEATS (10000), LT_DURATION (60),
@@ -76,6 +77,30 @@ observe_stop() {
   kill "$OBS" 2>/dev/null || true; wait "$OBS" 2>/dev/null || true
 }
 
+psql_q() {
+  $COMPOSE exec -T postgres psql -U "$PGU" -d "$PGD" "$@"
+}
+
+# Per-query database time for one scenario (pg_stat_statements, enabled in
+# docker-compose.yml): reset before the load, dump the heaviest after (D-16).
+queries_reset() {
+  psql_q -qc "CREATE EXTENSION IF NOT EXISTS pg_stat_statements" \
+         -qc "SELECT pg_stat_statements_reset()" -qc "SELECT pg_stat_reset()" >/dev/null
+}
+queries_dump() {  # $1 = output file
+  psql_q -c "
+    SELECT round(total_exec_time)::bigint AS total_ms,
+           round(100 * total_exec_time / sum(total_exec_time) OVER ())::int AS pct,
+           calls, round(mean_exec_time::numeric, 2) AS mean_ms, rows,
+           left(regexp_replace(query, '\s+', ' ', 'g'), 160) AS query
+    FROM pg_stat_statements
+    WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+    ORDER BY total_exec_time DESC LIMIT 15" \
+         -c "
+    SELECT relname, seq_scan, seq_tup_read, idx_scan, n_tup_ins + n_tup_upd + n_tup_del AS writes
+    FROM pg_stat_user_tables ORDER BY seq_tup_read DESC LIMIT 8" | tee "$1"
+}
+
 consistency() {  # $1 = event id
   echo "== consistency check (event $1)"
   $COMPOSE exec -T postgres psql -U "$PGU" -d "$PGD" -v event_id="$1" -v grace=5 \
@@ -85,6 +110,7 @@ consistency() {  # $1 = event id
 scenario_a() {
   echo "== scenario A: preparing $SEATS seats and $VUS buyers"
   EV=$(prep fixture_a "$VUS" "壓測情境 A" --cleanup)
+  queries_reset
   observe_start obs_a
   T0=$(date +%s)
   $COMPOSE run --rm --no-deps -T loadgen python -m lt.scenario_a \
@@ -94,6 +120,8 @@ scenario_a() {
   observe_stop
   $COMPOSE run --rm --no-deps -T loadgen python -m lt.observe_summary "results/$RUN/obs_a" \
     --from "$T0" --to "$T1" | tee "$OUT/observe_a.md"
+  echo "== heaviest queries during scenario A"
+  queries_dump "$OUT/queries_a.txt"
   WAIT=$((LT_SEAT_HOLD_SECONDS + 8))
   echo "== waiting ${WAIT}s so every abandoned hold expires"
   sleep "$WAIT"
@@ -106,6 +134,7 @@ scenario_b() {
   [ "$SCENARIO" = "all" ] && flags=""
   echo "== scenario B: preparing $SEATS seats and $((WATCHERS + WRITERS)) accounts"
   EV=$(prep fixture_b "$((WATCHERS + WRITERS))" "壓測情境 B" "$flags")
+  queries_reset
   observe_start obs_b
   T0=$(date +%s)
   $COMPOSE run --rm --no-deps -T loadgen python -m lt.scenario_b \
@@ -116,6 +145,8 @@ scenario_b() {
   observe_stop
   $COMPOSE run --rm --no-deps -T loadgen python -m lt.observe_summary "results/$RUN/obs_b" \
     --from "$T0" --to "$T1" | tee "$OUT/observe_b.md"
+  echo "== heaviest queries during scenario B"
+  queries_dump "$OUT/queries_b.txt"
   sleep $((LT_SEAT_HOLD_SECONDS + 8))
   echo "## Scenario B (event $EV)" >> "$OUT/consistency.txt"
   consistency "$EV"
