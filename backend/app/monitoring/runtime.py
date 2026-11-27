@@ -35,7 +35,7 @@ _service = "api"
 def metrics() -> MetricsCollector:
     global _metrics
     if _metrics is None:
-        _metrics = MetricsCollector(get_settings().instance_id)
+        _metrics = MetricsCollector(get_settings().instance_id, service=_service)
         _metrics.register_gauge("logs_dropped", lambda: logs().dropped)
         _metrics.register_gauge("log_queue", lambda: len(logs()))
         _metrics.register_gauge("metrics_rows_dropped", lambda: _metrics.rows_dropped)

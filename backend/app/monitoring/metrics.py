@@ -52,8 +52,11 @@ class _Bucket:
 
 
 class MetricsCollector:
-    def __init__(self, instance_id: str, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self, instance_id: str, clock: Callable[[], float] = time.time, service: str = "api"
+    ) -> None:
         self.instance_id = instance_id
+        self.service = service
         self.clock = clock
         self._buckets: dict[int, _Bucket] = {}
         self._pending: list[dict] = []
@@ -105,6 +108,7 @@ class MetricsCollector:
             rows.append({
                 "ts": datetime.fromtimestamp(sec, tz=UTC),
                 "instance_id": self.instance_id,
+                "service": self.service,
                 "requests": b.requests,
                 "errors_4xx": b.errors_4xx,
                 "errors_5xx": b.errors_5xx,
@@ -140,9 +144,10 @@ class MetricsCollector:
             async with get_sessionmaker()() as session:
                 await session.execute(
                     text("""INSERT INTO metrics_per_second
-                              (ts, instance_id, requests, errors_4xx, errors_5xx,
+                              (ts, instance_id, service, requests, errors_4xx, errors_5xx,
                                latency_hist, ws_connections, counters)
-                            VALUES (:ts, :instance_id, :requests, :errors_4xx, :errors_5xx,
+                            VALUES (:ts, :instance_id, :service, :requests, :errors_4xx,
+                                    :errors_5xx,
                                     CAST(:latency_hist AS jsonb), :ws_connections,
                                     CAST(:counters AS jsonb))
                             ON CONFLICT (ts, instance_id) DO NOTHING"""),
