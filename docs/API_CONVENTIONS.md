@@ -17,6 +17,8 @@
 - `Authorization: Bearer <access_token>`。
 - token 為短效 JWT，內含 `sub`（user_id）、`sid`（session id）、`ver`（使用者 token_version）、`role`。
 - 每次請求檢查：session 未撤銷、`ver` 等於使用者目前的 `token_version`、使用者為啟用狀態。任一不符回 401。
+- 登出只撤銷目前 session；停用使用者或修改角色會讓該使用者**所有** token 失效，需重新登入（新 token 才帶新角色）。
+- 登入失敗一律回 401 `INVALID_CREDENTIALS`，不透露帳號是否存在；帳號已停用回 403 `USER_DISABLED`。
 - WebSocket 以 query `?token=` 或第一個訊息帶 token；憑證失效時伺服器主動關閉（close code 4401）。
 
 ## 3. 錯誤格式（RFC 9457 Problem Details）
@@ -51,7 +53,7 @@
 | 401 | 未登入、token 過期或已失效 | `UNAUTHENTICATED` |
 | 403 | 已登入但無權限 | `FORBIDDEN` |
 | 404 | 資源不存在，或無權得知其存在 | `NOT_FOUND` |
-| 409 | 狀態衝突：座位已被占、超過限購、有訂單的活動不可刪、冪等請求處理中、狀態不允許此操作 | `SEAT_UNAVAILABLE`、`PURCHASE_LIMIT_EXCEEDED`、`EVENT_HAS_ORDERS`、`IDEMPOTENCY_IN_PROGRESS`、`INVALID_STATE` |
+| 409 | 狀態衝突：座位已被占、超過限購、有訂單的活動不可刪、冪等請求處理中、狀態不允許此操作、Email 已註冊、不可移除最後一位 Admin | `SEAT_UNAVAILABLE`、`PURCHASE_LIMIT_EXCEEDED`、`EVENT_HAS_ORDERS`、`IDEMPOTENCY_IN_PROGRESS`、`INVALID_STATE`、`EMAIL_TAKEN`、`LAST_ADMIN` |
 | 412 | `If-Match` 版本不符（同時編輯） | `VERSION_MISMATCH` |
 | 413 | 上傳檔案超過 20MB | `PAYLOAD_TOO_LARGE` |
 | 422 | 驗證失敗：欄位錯誤、張數不在 1–4、列數超過 100,000、同 key 不同內容 | `VALIDATION_ERROR`、`IDEMPOTENCY_KEY_REUSED` |

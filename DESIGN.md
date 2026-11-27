@@ -14,6 +14,8 @@
 | A5 | 活動發布後鎖定區域與票價，不可再匯入座位 | 避免已下單訂單的價格與座位被改動 | TODO(P3) 視實作調整 |
 | A6 | Viewer 可瀏覽活動、座位與所有活動報表，但不可下單 | 依第四節角色定義 | — |
 | A7 | 註冊一律為 User；Admin、Viewer 由 seed 或 Admin 指派 | 避免自行註冊提權 | — |
+| A9 | Admin 可在監控後台與系統管理頁操作；User、Viewer 不可存取 `/admin/*` | 第四節「系統管理功能」僅列於 Admin | — |
+| A10 | 系統永遠至少保留一位啟用中的 Admin | 避免無人能管理系統 | — |
 | A8 | 單人開發、時程 24 小時，優先保證正確性與可驗證性 | 測試評分重點 | 次要功能列入 README「已知問題」 |
 
 ## 1. Q1 座位不超賣
@@ -84,7 +86,40 @@ TODO(P9)。
 
 ### 5.1 登出、停用、修改角色後憑證如何立即失效、每請求成本、快取一致性
 
-TODO(P2)：機制說明 + 量測數據 + 最長不一致時間。
+**機制**：access token 是短效 JWT，但**簽章有效不代表可用**。token 內含 `sid`（伺服端 session id）與 `ver`（簽發當下的 `users.token_version`），每個請求都會對照伺服端狀態（`backend/app/auth/service.py` 的 `resolve_principal`）：
+
+| 事件 | 資料庫動作 | 失效範圍 |
+| --- | --- | --- |
+| 登出 | `sessions.revoked_at = now()` | 僅此 token |
+| 停用使用者 | `users.is_active = false`、`token_version + 1` | 該使用者所有 token |
+| 修改角色 | `users.role = …`、`token_version + 1` | 該使用者所有 token；重新登入後的新 token 才帶新角色，舊 token 不會「帶著舊權限」繼續用 |
+
+驗證條件：session 未撤銷且未過期、使用者為啟用、token 的 `ver` 等於目前的 `token_version`。角色以伺服端狀態為準，不信任 token 內的 `role`。
+
+**每請求成本**（`backend/bench/bench_auth.py`，各 2,000 次；2 vCPU Xeon 2.1GHz、本機 PostgreSQL 16 + Redis 7）：
+
+| 路徑 | p50 | p95 | p99 |
+| --- | --- | --- | --- |
+| 只驗 JWT 簽章（無狀態設計的成本） | 13.5µs | 20.3µs | 43.2µs |
+| JWT + Redis 快取命中（正常路徑） | 121.2µs | 178.9µs | 282.0µs |
+| JWT + 資料庫查詢（快取未命中或停用快取） | 421.3µs | 552.6µs | 855.4µs |
+
+也就是「立即失效」在正常路徑上每個請求多付約 0.1ms（一次 Redis `MGET`）；快取未命中時約 0.4ms（一次以主鍵 join `sessions` 與 `users`）。可於啟動後以 `docker compose exec api python -m bench.bench_auth` 在自己的機器重測。
+
+**快取如何與資料庫保持一致**（`backend/app/auth/cache.py`）：
+
+- 一律**先寫資料庫、提交後才寫 Redis**。
+- 讀取端只用 `SET NX` 補上缺少的鍵；寫入端用一般 `SET` 覆寫。因此「讀取端在寫入提交前讀到舊狀態、之後才把舊值寫回快取」不會蓋掉新值：若讀取端先寫，寫入端會覆寫；若寫入端先寫，讀取端的 `NX` 不生效。測試：`test_stale_reader_cannot_overwrite_a_newer_revocation`。
+- Redis 連不上時，讀取端直接查資料庫，結果仍正確（`test_redis_outage_falls_back_to_the_database`）。
+
+**最長不一致時間**：
+
+- 正常情況：資料庫提交到 Redis `SET` 之間，同機約數百微秒。
+- 最壞情況：資料庫已提交，但 Redis 拒絕寫入、卻仍能回應讀取（例如記憶體滿、只讀模式）。此時舊快取最多存活 `AUTH_CACHE_TTL_SECONDS`（預設 60 秒）。若業務無法接受，可設 `AUTH_CACHE_ENABLED=false`，代價是每請求約多 0.3ms。
+
+**在途請求（time-of-check vs time-of-use）**：授權在請求開始時檢查；若管理者在請求處理途中被降級，該請求仍可能完成。對影響權限的管理操作，`update_user` 會在交易內、取得序列化鎖後**再確認一次**操作者仍是啟用中的 Admin（`test_admin_whose_rights_were_revoked_mid_flight_cannot_finish`）。
+
+**替代方案**：純無狀態 JWT（最便宜，但無法立即失效，只能等過期）；每請求必查資料庫（最簡單、0.4ms）；token 黑名單（只解決登出，不解決停用與改角色）。
 
 ### 5.2 使用者被停用時，他的匯入 job 正在執行
 
@@ -92,7 +127,22 @@ TODO(P3)。
 
 ### 5.3 如何系統性驗證每個端點的授權
 
-TODO(P2)：授權矩陣測試的做法，以及最容易漏掉授權檢查的端點與原因。
+做法（`backend/tests/test_authz_matrix.py`）：
+
+1. **授權規則集中宣告**：路由只能透過 `get_current_user`、`require_roles(...)` 等 dependency 宣告授權；需要資源擁有者的規則（例如「建立者或 Admin」）一律呼叫 `ensure_owner_or_admin`，不在 handler 內手寫。
+2. **路由清單比對**：測試從 FastAPI 實際的路由表列舉所有端點，任何不在 `MATRIX`（或明確公開清單）中的端點都會讓測試失敗。新增端點時，不寫存取規則就無法通過 CI。
+3. **依賴樹檢查**：遞迴檢查每個非公開路由的 dependency tree 是否包含 `get_current_user`，抓出「忘了加 `Depends`」的端點。
+4. **實際請求**：對每個（端點 × 身分）組合送出真實請求。身分有 5 種：未登入、Admin、資源擁有者、其他 User、Viewer。允許者不得得到 401/403；未登入必須 401；其他人必須 403 或 404。
+
+驗證這個測試真的有效：把 `GET /admin/users` 的 `AdminOnly` 暫時改成 `CurrentUser`，測試立即失敗：
+
+```text
+FAILED tests/test_authz_matrix.py::test_access[GET-/api/v1/admin/users-owner]
+FAILED tests/test_authz_matrix.py::test_access[GET-/api/v1/admin/users-other]
+FAILED tests/test_authz_matrix.py::test_access[GET-/api/v1/admin/users-viewer]
+```
+
+**最容易漏掉授權檢查的端點**：TODO(P3–P7) 隨端點增加補完。目前判斷是**匯入 job 的進度與錯誤報告**（`GET /seat-imports/{job_id}`、`/errors`）。原因是路徑以 `job_id` 而非 `event_id` 定位，開發者容易只檢查「已登入」，卻忘了回頭查 job 所屬活動的建立者；而錯誤報告含原始資料，會外洩他人活動的座位內容。其次是**金流回呼**：它沒有使用者身分，必須改以 HMAC 簽章驗證，最容易被當成「內部端點」而不設防。
 
 ## 6. Q6 監控數據
 
@@ -125,5 +175,10 @@ TODO(P6)。
 | Migration 撰寫方式 | 手寫 SQL（Alembic 執行） | SQLAlchemy autogenerate | 多寫一些 SQL，但部分唯一索引、CHECK、`WHERE` 索引等關鍵約束一目了然，審查者不必讀 ORM 推測 DDL | `tests/test_schema_constraints.py` 對真實 migration 驗證 |
 | 未處理例外的 500 回應 | 在 `RequestContextMiddleware` 內攔截並輸出 Problem Details | 交給 Starlette 最外層的 `ServerErrorMiddleware` | 自己處理才能讓 500 回應仍帶有該請求的 `request_id` | `test_unhandled_error_returns_500_problem_with_request_id` |
 | API 程序模型 | 每個容器 1 個 uvicorn 程序，以 `API_REPLICAS` 水平擴充 | 單容器多 worker（`--workers N`） | 每個程序有獨立的 `instance_id`，每秒指標主鍵 `(ts, instance_id)` 不會互相覆蓋 | P6 多副本指標測試 |
+
+| 憑證失效 | 短效 JWT + 伺服端 session + `token_version`，Redis 快取 | 純無狀態 JWT / 黑名單 / 每次查 DB | 每請求多約 0.1ms，換得立即失效 | `tests/test_auth.py`、`bench/bench_auth.py` |
+| 改角色後的舊 token | 直接失效，需重新登入 | 舊 token 沿用、以伺服端角色判斷 | 使用者需重新登入一次，但不會有「token 與實際權限不一致」的狀態 | `test_role_change_kills_old_tokens_and_new_login_carries_new_role` |
+| 使用者角色 / 啟用狀態變更的併發 | 交易開頭取得 advisory lock 序列化 | 鎖住所有 Admin 資料列 | 管理操作量極低，序列化成本可忽略；避免死結 | `test_two_admins_demoting_each_other_at_once_leaves_one_admin` |
+| 密碼雜湊 | argon2id（19MiB、t=2） | bcrypt / argon2 預設 64MiB | 在 512MB 容器內同時登入也不易耗盡記憶體 | — |
 
 TODO：各階段新增決策時補列。

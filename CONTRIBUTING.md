@@ -4,16 +4,33 @@
 
 - **commit 與 push 一律由開發者本人執行**，不由自動化工具或 AI 代為提交。
 - **一個 commit 對應一個可驗證的工作項目**（約為開發計畫中的一個 checkbox）：不把整個階段塞進一個 commit，也不為改錯字等瑣碎變更單獨提交。每個階段約 3–8 個 commit。
-- 每個階段完成後，依功能分批 `git add` 與 commit；訊息附上需求編號（例如 `F3-04`、`DQ-1.3`），讓 `git log` 可對照需求追溯矩陣。
+- 每個階段完成後，依功能分批 `git add` 與 commit；需求編號（例如 `F3-04`、`DQ-1.3`）寫在內文的 `Refs:` 行，讓 commit 可對照需求追溯矩陣。
 - 修正 AI 產生的錯誤時，以獨立的 `fix` commit 提交，並在 `AI_USAGE.md` 引用該 commit。
 - **保留完整 commit 歷史，禁止 squash**（交付要求）。合併分支一律使用 merge commit，或直接在 `main` 上提交。
 - 訊息格式採 [Conventional Commits](https://www.conventionalcommits.org/)：
 
 ```
-<type>(<scope>): <說明>
+<type>(<scope>): <簡短說明>
 
-<選填：為什麼這樣做、相關需求編號，例如 F3-04、DQ-1.3>
+<選填：為什麼這樣做，或不明顯的細節>
+Refs: <需求編號，例如 F3-04, DQ-1.3>
 ```
+
+### 撰寫規則
+
+- **標題 50 字元以內**，最多不超過 72；`git log --oneline` 與 GitHub 只顯示標題，太長會被截斷。
+- 標題用英文祈使句、小寫開頭、結尾不加句號，只寫「做了什麼」，例如 `feat(orders): lock seats in a single transaction`。
+- 原因、取捨、需求編號一律放在空一行之後的**內文**，不塞進標題。
+- 單行指令可用兩個 `-m`：第一個是標題，第二個是內文。
+
+```bash
+git commit -m "feat(auth): add login with revocable sessions" -m "Refs: F1-01, F1-02, DQ-5.1"
+```
+
+| 寫法 | 範例 |
+| --- | --- |
+| ✅ 好 | `fix(orders): round service fee half up` |
+| ❌ 太長 | `fix(orders): use ROUND_HALF_UP for service fee instead of Python round() which uses banker's rounding (F3-07)` |
 
 | type | 用途 |
 | --- | --- |
@@ -29,7 +46,7 @@
 
 ## 里程碑
 
-每個里程碑完成時由開發者 commit 並推上 GitHub，訊息加上 `[M1]`…`[M5]` 標記：
+每個里程碑完成時由開發者 commit 並推上 GitHub，在該次最後一個 commit 的內文加上 `Milestone: M1`…`M5`：
 
 | 里程碑 | 條件 |
 | --- | --- |

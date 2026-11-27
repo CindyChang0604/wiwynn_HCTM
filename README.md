@@ -1,6 +1,6 @@
 # 高併發活動搶票與即時監控平台（wiwynn_HCTM）
 
-> 狀態：開發中（Phase 1 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
+> 狀態：開發中（Phase 2 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
 
 ## 專案介紹
 
@@ -102,13 +102,22 @@ python -m app.worker.main                    # 另開終端機啟動 worker
 
 ## 測試帳號
 
-由系統啟動時自動建立（TODO(P2)）：
+`docker compose up` 時由 `migrate` 容器自動建立（已存在則略過，不會重設密碼）。可在 `.env` 的 `SEED_*` 參數修改：
 
-| 角色 | 帳號 | 密碼 |
-| --- | --- | --- |
-| Admin | TODO | TODO |
-| User | TODO | TODO |
-| Viewer | TODO | TODO |
+| 角色 | 帳號 | 密碼 | 可以做什麼 |
+| --- | --- | --- | --- |
+| Admin | `admin@hctm.local` | `Admin#2026` | 管理所有活動與訂單、使用者管理、監控後台 |
+| User | `user@hctm.local` | `User#2026` | 建立活動、匯入座位、鎖位與付款；只能改自己的活動、看自己的訂單與活動報表 |
+| Viewer | `viewer@hctm.local` | `Viewer#2026` | 只能瀏覽活動、座位與所有活動報表 |
+
+在 API 文件中試用：開啟 <http://localhost:8080/api/v1/docs> → `POST /api/v1/auth/login` 取得 `access_token` → 右上角 **Authorize** 貼上 token。
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@hctm.local","password":"Admin#2026"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+curl -s http://localhost:8080/api/v1/auth/me -H "Authorization: Bearer $TOKEN"
+```
 
 ## 執行測試
 
