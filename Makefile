@@ -1,4 +1,4 @@
-.PHONY: up down logs ps test test-frontend lint fmt psql reset
+.PHONY: up down logs ps test test-frontend lint fmt psql reset loadtest loadtest-a loadtest-b
 
 up:          ## Build and start every service
 	docker compose up -d --build
@@ -20,6 +20,15 @@ test:        ## Run all tests against a real PostgreSQL (one command, QA-03)
 
 test-frontend: ## Front-end unit tests (seat stream protocol, seat map layout); needs Node 18+
 	node --test proxy/tests/*.test.mjs
+
+loadtest:    ## Load-test scenarios A and B + consistency checks (stack must be up; ~6 min)
+	./loadtest/run.sh all
+
+loadtest-a:  ## Scenario A: 10,000 seats, 3,000 buyers, 60 s (LT-01)
+	./loadtest/run.sh a
+
+loadtest-b:  ## Scenario B: 2,000 live connections (LT-02)
+	./loadtest/run.sh b
 
 lint:        ## Lint the backend
 	docker compose -f docker-compose.test.yml run --rm --no-deps tests ruff check .

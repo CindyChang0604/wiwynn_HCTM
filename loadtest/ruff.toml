@@ -1,0 +1,8 @@
+# Same rules as the backend (backend/pyproject.toml). Report lines are
+# Markdown table rows in Chinese and read better unwrapped.
+line-length = 100
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC"]
+ignore = ["E501"]

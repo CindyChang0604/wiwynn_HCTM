@@ -1,0 +1,28 @@
+# Load-test overlay, used only by loadtest/run.sh:
+#   docker compose -f docker-compose.yml -f loadtest/compose.loadtest.yml ...
+#
+# * api/worker: a short seat hold, so that "some holds expire" (LT-01) happens
+#   inside a 60-second run. Everything else is the normal configuration.
+#   run.sh restores the normal settings afterwards.
+# * loadgen: the load generator, on the same network as the proxy.
+services:
+  api:
+    environment:
+      SEAT_HOLD_SECONDS: ${LT_SEAT_HOLD_SECONDS:-30}
+  worker:
+    environment:
+      SEAT_HOLD_SECONDS: ${LT_SEAT_HOLD_SECONDS:-30}
+  loadgen:
+    build: ./loadtest
+    image: hctm-loadgen:latest
+    profiles: ["loadtest"]
+    environment:
+      LT_BASE_URL: http://proxy
+    volumes:
+      - ./loadtest/work:/lt/work
+      - ./loadtest/results:/lt/results
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    depends_on:
+      proxy:
+        condition: service_started

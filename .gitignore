@@ -20,9 +20,9 @@ dist/
 .env.*
 !.env.example
 
-# Load test & report outputs
-loadtest/results/*
-!loadtest/results/.gitkeep
+# Load test: fixtures hold access tokens (never commit); results ARE committed
+# as the raw output behind LOADTEST.md (D-15)
+loadtest/work/
 *.xlsx
 
 # OS / IDE
