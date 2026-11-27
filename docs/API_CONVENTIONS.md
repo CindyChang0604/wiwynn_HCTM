@@ -56,7 +56,7 @@
 | 409 | 狀態衝突：座位已被占、超過限購、有訂單的活動不可刪、冪等請求處理中、狀態不允許此操作、Email 已註冊、不可移除最後一位 Admin | `SEAT_UNAVAILABLE`、`PURCHASE_LIMIT_EXCEEDED`、`EVENT_HAS_ORDERS`、`IDEMPOTENCY_IN_PROGRESS`、`INVALID_STATE`、`EMAIL_TAKEN`、`LAST_ADMIN` |
 | 412 | `If-Match` 版本不符（同時編輯） | `VERSION_MISMATCH` |
 | 413 | 上傳檔案超過 20MB | `PAYLOAD_TOO_LARGE` |
-| 422 | 驗證失敗：欄位錯誤、張數不在 1–4、列數超過 100,000、同 key 不同內容 | `VALIDATION_ERROR`、`IDEMPOTENCY_KEY_REUSED` |
+| 422 | 驗證失敗：欄位錯誤、張數不在 1–4、CSV 列數超過 100,000、同 key 不同內容、cursor 無效 | `VALIDATION_ERROR`、`TOO_MANY_ROWS`、`IDEMPOTENCY_KEY_REUSED`、`INVALID_CURSOR` |
 | 428 | 需要 `If-Match` 或 `Idempotency-Key` 卻未提供 | `PRECONDITION_REQUIRED` |
 | 429 | 觸發限流 | `RATE_LIMITED` |
 | 500 / 503 | 伺服器錯誤 / 依賴服務不可用 | `INTERNAL_ERROR` / `SERVICE_UNAVAILABLE` |
@@ -114,6 +114,7 @@
 | POST | `/api/v1/events/{id}/seat-imports` | 上傳 CSV/JSON，`mode=all_or_nothing|skip_invalid`；新 job 202、同檔 200 | 建立者、Admin |
 | GET | `/api/v1/seat-imports/{job_id}` | job 狀態與進度 | 建立者、Admin |
 | GET | `/api/v1/seat-imports/{job_id}/errors` | 錯誤報告（原始列號與原因，分頁） | 建立者、Admin |
+| GET | `/api/v1/seat-imports/{job_id}/errors.csv` | 下載完整錯誤報告（CSV，串流輸出） | 建立者、Admin |
 | POST | `/api/v1/events/{id}/orders` | 下單並鎖位：`{seat_ids}` 或 `{zone_code, quantity}`；需 Idempotency-Key | Admin、User |
 | GET | `/api/v1/orders` | 我的訂單（Admin 可 `?scope=all`） | Admin、User |
 | GET | `/api/v1/orders/{id}` | 訂單詳情與狀態 | 本人、Admin |

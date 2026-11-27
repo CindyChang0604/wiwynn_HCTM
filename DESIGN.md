@@ -11,11 +11,14 @@
 | A2 | 所有時間以 UTC 儲存，逾時判斷使用資料庫時鐘 `now()` | 多個 API 副本與 worker 的時鐘可能不一致 | 詳見 Q2.3 |
 | A3 | 金額以整數「元」計算；服務費以 Decimal `ROUND_HALF_UP` 四捨五入 | 需求規定四捨五入至整數元；Python `round()` 是銀行家捨入 | — |
 | A4 | 限購 4 張計算「已付款 + 待付款」的有效票數；取消與過期不計 | 避免以鎖位方式囤票 | — |
-| A5 | 活動發布後鎖定區域與票價，不可再匯入座位 | 避免已下單訂單的價格與座位被改動 | TODO(P3) 視實作調整 |
+| A5 | 活動發布後鎖定區域與票價，不可再匯入座位；草稿期間區域只能新增或改價，不能刪除 | 避免已下單訂單的價格與座位被改動；刪除區域會連帶刪除座位 | 若需發布後加開座位，需新增「加開場次」流程 |
 | A6 | Viewer 可瀏覽活動、座位與所有活動報表，但不可下單 | 依第四節角色定義 | — |
 | A7 | 註冊一律為 User；Admin、Viewer 由 seed 或 Admin 指派 | 避免自行註冊提權 | — |
 | A9 | Admin 可在監控後台與系統管理頁操作；User、Viewer 不可存取 `/admin/*` | 第四節「系統管理功能」僅列於 Admin | — |
 | A10 | 系統永遠至少保留一位啟用中的 Admin | 避免無人能管理系統 | — |
+| A11 | 草稿活動只有擁有者與 Admin 看得到；其他人存取時回 404 | Viewer「只能瀏覽活動」指已發布的活動；草稿是未公開資訊 | — |
+| A12 | `seat_number` 為 1–100000 的整數；`row_label` 為 1–20 字元文字 | 整數才能讓配位依座號正確排序（文字排序會把 10 排在 2 前面） | 若場館座號含字母，改為文字並另存排序鍵 |
+| A13 | 匯入檔的「同一檔案」以內容 SHA-256 判斷，與檔名、模式無關 | 需求是「內容相同的檔案」 | 同內容改用不同模式重傳，會拿到第一次的 job |
 | A8 | 單人開發、時程 24 小時，優先保證正確性與可驗證性 | 測試評分重點 | 次要功能列入 README「已知問題」 |
 
 ## 1. Q1 座位不超賣
@@ -123,7 +126,19 @@ TODO(P9)。
 
 ### 5.2 使用者被停用時，他的匯入 job 正在執行
 
-TODO(P3)。
+**選擇：取消**，而且**依「目前」的權限執行**，不依建立 job 時的權限（`backend/app/imports/worker.py` 的 `_creator_may_import`）。
+
+- worker 在兩個時間點檢查建立者是否仍為啟用中的 Admin 或 User：開始處理時，以及**寫入任何座位之前**。
+- 不符合就把 job 標成 `cancelled`（`error_message` 說明原因），**一筆座位都不寫**。整個匯入在同一個交易內，取消等於什麼都沒發生。
+- 測試：`test_deactivated_creator_job_is_cancelled_and_imports_nothing`。
+
+**理由**：
+
+1. 停用通常代表「這個人不該再對系統造成影響」（離職、帳號遭盜用）。若照舊執行，等於讓已撤銷的權限在背景繼續生效，與 Q5.1「立即失效」的原則矛盾。
+2. 取消的代價很低：活動仍是草稿、尚未開賣；其他有權限的人（活動擁有者以外的 Admin）可以重新上傳同一份檔案。
+3. 依「建立時的權限」執行需要把權限快照存進 job，還要定義快照何時過期，複雜度高、好處少。
+
+**取捨**：寫入前最後一次檢查之後、交易提交之前，仍有毫秒級的時間窗；若在這段時間內停用，該次匯入仍會完成。要完全消除，需在檢查時對 `users` 該列加鎖，會讓停用操作等待匯入結束（10 萬列約數秒）。考量停用是低頻管理操作、匯入只影響草稿活動，選擇不加鎖。
 
 ### 5.3 如何系統性驗證每個端點的授權
 
@@ -142,7 +157,11 @@ FAILED tests/test_authz_matrix.py::test_access[GET-/api/v1/admin/users-other]
 FAILED tests/test_authz_matrix.py::test_access[GET-/api/v1/admin/users-viewer]
 ```
 
-**最容易漏掉授權檢查的端點**：TODO(P3–P7) 隨端點增加補完。目前判斷是**匯入 job 的進度與錯誤報告**（`GET /seat-imports/{job_id}`、`/errors`）。原因是路徑以 `job_id` 而非 `event_id` 定位，開發者容易只檢查「已登入」，卻忘了回頭查 job 所屬活動的建立者；而錯誤報告含原始資料，會外洩他人活動的座位內容。其次是**金流回呼**：它沒有使用者身分，必須改以 HMAC 簽章驗證，最容易被當成「內部端點」而不設防。
+**最容易漏掉授權檢查的端點：匯入 job 的進度與錯誤報告**（`GET /seat-imports/{job_id}`、`/seat-imports/{job_id}/errors`）。
+
+- 原因：路徑以 `job_id` 而非 `event_id` 定位，資源的擁有者不在路徑上。開發者很容易只放一個「已登入」的檢查，卻忘了回頭查 job 所屬活動的擁有者。而錯誤報告含有原始資料列，一旦漏檢就會外洩別人活動的座位內容；job id 又是連號，很容易被列舉。
+- 本專案的做法：`_job_for_reader` 一律 join `events` 檢查擁有者或 Admin；非擁有者回 404 而非 403，不透露 job 是否存在。授權矩陣以「其他 User」身分實際呼叫這兩個端點驗證（目前共 16 個路由 × 5 種身分，82 個案例）。
+- 其次是**金流回呼**（P4）：它沒有使用者身分，必須改用 HMAC 簽章驗證，最容易被當成「內部端點」而不設防。
 
 ## 6. Q6 監控數據
 
@@ -168,10 +187,9 @@ TODO(P6)。
 | --- | --- | --- | --- | --- |
 | 資料庫 | PostgreSQL | MySQL 8 | 見 `docs/adr/0001-tech-stack.md` | 併發測試 |
 | 背景佇列 | DB 表 + `SKIP LOCKED` | Celery + Redis | 少一個元件，吞吐受 DB 限制 | 重複 worker 測試、壓測 |
-| 分頁 | cursor（keyset） | OFFSET | 無法跳頁，但寫入中翻頁不重不漏 | 邊寫邊翻頁測試 |
-| 同時編輯 | `If-Match` 樂觀鎖 | 悲觀鎖 / 最後寫入者勝 | 衝突時需使用者重試 | 併發 PATCH 測試 |
 | 即時推送順序 | DB 每活動 `seq` | 依賴訊息佇列順序 | 多一個計數欄位，但多副本仍成立 | 推播測試 |
 
+| 程式目錄分層 | 依功能領域分（`auth/`、`events/`、`imports/`，各含 `service.py`），共用的放 `core/` | 依技術層分（`services/`、`repositories/`、`models/`） | 關鍵路徑使用手寫 SQL（列鎖、條件式更新、`SKIP LOCKED`），不使用 ORM model；省去 repository 層，讓審查者在同一個函式內就能看到加鎖與提交的位置。代價是 SQL 與業務邏輯放在一起，領域變多時需再拆分 | — |
 | Migration 撰寫方式 | 手寫 SQL（Alembic 執行） | SQLAlchemy autogenerate | 多寫一些 SQL，但部分唯一索引、CHECK、`WHERE` 索引等關鍵約束一目了然，審查者不必讀 ORM 推測 DDL | `tests/test_schema_constraints.py` 對真實 migration 驗證 |
 | 未處理例外的 500 回應 | 在 `RequestContextMiddleware` 內攔截並輸出 Problem Details | 交給 Starlette 最外層的 `ServerErrorMiddleware` | 自己處理才能讓 500 回應仍帶有該請求的 `request_id` | `test_unhandled_error_returns_500_problem_with_request_id` |
 | API 程序模型 | 每個容器 1 個 uvicorn 程序，以 `API_REPLICAS` 水平擴充 | 單容器多 worker（`--workers N`） | 每個程序有獨立的 `instance_id`，每秒指標主鍵 `(ts, instance_id)` 不會互相覆蓋 | P6 多副本指標測試 |
@@ -180,5 +198,13 @@ TODO(P6)。
 | 改角色後的舊 token | 直接失效，需重新登入 | 舊 token 沿用、以伺服端角色判斷 | 使用者需重新登入一次，但不會有「token 與實際權限不一致」的狀態 | `test_role_change_kills_old_tokens_and_new_login_carries_new_role` |
 | 使用者角色 / 啟用狀態變更的併發 | 交易開頭取得 advisory lock 序列化 | 鎖住所有 Admin 資料列 | 管理操作量極低，序列化成本可忽略；避免死結 | `test_two_admins_demoting_each_other_at_once_leaves_one_admin` |
 | 密碼雜湊 | argon2id（19MiB、t=2） | bcrypt / argon2 預設 64MiB | 在 512MB 容器內同時登入也不易耗盡記憶體 | — |
+
+| 分頁 | 排序欄位 + id 的 keyset cursor，cursor 綁定篩選條件 | OFFSET；伺服端快照 | 無法跳到第 N 頁，但寫入中翻頁不重不漏 | `test_paging_while_events_are_created_has_no_duplicates_or_gaps`（新資料插在游標前後都測） |
+| 同時編輯 | `SELECT … FOR UPDATE` 後比對 `version`，`If-Match` 必填 | 只用 `UPDATE … WHERE version = :v` | 鎖住資料列可同時檢查擁有者與狀態；必填 If-Match 讓「最後寫入者勝」不會意外發生 | `test_concurrent_edits_with_same_version_cannot_overwrite_each_other`（5 個併發只成功 1 個） |
+| 座位匯入寫入 | Python 驗證 → `COPY` 進暫存表 → 一次 join 找重複 → 一次 `INSERT … SELECT`，全部在單一交易 | 逐列 INSERT；分批提交 | 10 萬列約 3 秒；單一交易讓「全有或全無」與當機回復都簡單，代價是整段期間持有活動列鎖 | `test_100k_rows_import_within_60_seconds` |
+| 匯入 job 佇列 | `import_jobs` 表 + `SKIP LOCKED` 認領 + 心跳逾時接手 + 每次認領發新 token | Celery / Redis 佇列 | 少一個元件，狀態只在 DB；token 讓「被接手的慢 worker」無法重複匯入 | `test_two_workers_never_claim_the_same_job`、`test_a_slow_worker_whose_job_was_reclaimed_cannot_double_import` |
+| 列數上限的檢查時機 | CSV 在上傳時計算非空白行數，超過即 422；JSON 由背景 job 檢查 | 兩種格式都在上傳時完整解析 | CSV 計數約 10ms、不需解析；JSON 必須整份解析才知道筆數，在 512MB 的 API 容器內會占用數倍檔案大小的記憶體，故交給 worker。代價是 JSON 超限要等 job 失敗才知道 | `test_csv_over_row_limit_is_rejected_at_upload`、`test_json_over_row_limit_fails_the_job` |
+| 錯誤報告下載 | 以 server-side cursor 每 1,000 筆串流輸出 CSV（含 BOM） | 一次查出全部再回傳 | 10 萬筆錯誤也不會吃滿 API 記憶體 | `test_error_csv_streams_large_reports` |
+| 重複上傳 | `(event_id, file_sha256)` 唯一約束 | 先查再建 | 8 個併發上傳同一檔案只建立 1 個 job | `test_concurrent_uploads_of_the_same_file_create_one_job` |
 
 TODO：各階段新增決策時補列。

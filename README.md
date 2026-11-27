@@ -1,6 +1,6 @@
 # 高併發活動搶票與即時監控平台（wiwynn_HCTM）
 
-> 狀態：開發中（Phase 2 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
+> 狀態：開發中（Phase 3 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
 
 ## 專案介紹
 
@@ -119,6 +119,15 @@ TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/login \
 curl -s http://localhost:8080/api/v1/auth/me -H "Authorization: Bearer $TOKEN"
 ```
 
+## 座位匯入
+
+- 支援 CSV 與 JSON，欄位為 `zone_code,row_label,seat_number`；單檔上限 20MB、100,000 列。超過 20MB 或 CSV 超過 10 萬列時，上傳當下即拒絕（413／422）；JSON 的列數由背景 job 檢查。
+- 上傳後立即回 `202` 與 job，由背景 worker 匯入；以 `GET /api/v1/seat-imports/{id}` 查看進度。
+- 模式：`all_or_nothing`（預設，任何一列錯誤就整批不匯入）、`skip_invalid`（匯入合格列並回報錯誤列）。
+- 錯誤報告附原始列號與原因：`GET /api/v1/seat-imports/{id}/errors`（分頁 JSON），或 `GET /api/v1/seat-imports/{id}/errors.csv` 下載完整 CSV（可直接用 Excel 開啟）。
+- 同一活動再次上傳內容相同的檔案，回 `200` 與原本的 job，不會重複匯入。
+- 範例檔與完整操作步驟見 [`samples/README.md`](samples/README.md)。
+
 ## 執行測試
 
 一行指令執行全部測試（單元、整合、併發），整合測試使用與正式環境相同的 PostgreSQL 16：
@@ -141,7 +150,8 @@ make test          # 等同 ./scripts/test.sh
 | --- | --- |
 | [`DESIGN.md`](DESIGN.md) | 設計問答 Q1–Q6、設計假設、替代方案與取捨 |
 | [`AI_USAGE.md`](AI_USAGE.md) | AI 工具使用紀錄與錯誤案例 |
-| `LOADTEST.md` | TODO(P9) 壓測結果與瓶頸分析 |
+| [`LOADTEST.md`](LOADTEST.md) | 壓測結果與瓶頸分析（目前含 10 萬列匯入計時） |
+| [`samples/`](samples/) | 座位匯入範例檔（CSV、JSON、含錯誤的示範檔）與 curl 操作範例 |
 | [`docs/API_CONVENTIONS.md`](docs/API_CONVENTIONS.md) | API 設計公約與端點清單 |
 | [`docs/architecture.md`](docs/architecture.md) | 系統架構圖、元件與資料流 |
 | [`.env.example`](.env.example) | 所有可調整參數與說明 |

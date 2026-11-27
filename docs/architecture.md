@@ -1,6 +1,6 @@
 # 系統架構
 
-> 初版（Phase 1）。標示「規劃」的資料流會在後續階段實作，並隨之更新本圖。
+> 更新至 Phase 3。標示「規劃」的資料流會在後續階段實作，並隨之更新本圖。
 
 ## 元件與資料流
 
@@ -19,7 +19,7 @@ flowchart LR
     subgraph App["應用層"]
         API1["api 副本 1<br/>FastAPI"]
         API2["api 副本 2<br/>FastAPI"]
-        W["worker<br/>匯入 job · 逾時釋放<br/>outbox relay · 批次寫入 · 告警"]
+        W["worker<br/>座位匯入 job（已實作）· 逾時釋放<br/>outbox relay · 批次寫入 · 告警"]
         PM["payment-mock<br/>模擬金流"]
     end
 
@@ -49,7 +49,8 @@ flowchart LR
 2. **即時推送（規劃，P5）**：worker 依 `seq` 把 outbox 發布到 Redis → 每個 api 副本轉送給自己持有的 WebSocket 連線 → 客戶端依 `seq` 偵測缺漏並重新同步。
 3. **付款（規劃，P4）**：api 呼叫 payment-mock 建立付款 → 使用者完成模擬付款 → payment-mock 以 HMAC 簽章回呼經 proxy 送回 api → 條件式更新訂單狀態。
 4. **監控（規劃，P6）**：api middleware 每秒彙總請求數、延遲直方圖、錯誤數 → 批次寫入 `metrics_per_second`；存取日誌與座位事件同樣批次寫入。
-5. **追蹤**：proxy 產生或沿用 `X-Request-ID`，api、worker、payment-mock 的每一行 JSON 日誌都帶同一個 id。
+5. **座位匯入（已實作，P3）**：api 收檔、計算 SHA-256、建立 job 並存檔於 `import_files` → worker 以 `SKIP LOCKED` 認領 → 解析驗證 → `COPY` 進暫存表 → 單一交易寫入座位、錯誤報告與 job 狀態。進度另以短交易更新，客戶端輪詢或（P5 起）由 WebSocket 接收。
+6. **追蹤**：proxy 產生或沿用 `X-Request-ID`，api、worker、payment-mock 的每一行 JSON 日誌都帶同一個 id。
 
 ## 服務一覽
 
