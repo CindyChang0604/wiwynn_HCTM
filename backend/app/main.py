@@ -16,6 +16,7 @@ from app.api.routers import (
     monitoring,
     orders,
     realtime,
+    reports,
 )
 from app.core.config import get_settings
 from app.core.db import dispose_engine, get_engine
@@ -100,6 +101,7 @@ def create_app() -> FastAPI:
     app.include_router(events.router, prefix=API_PREFIX)
     app.include_router(imports.router, prefix=API_PREFIX)
     app.include_router(orders.router, prefix=API_PREFIX)
+    app.include_router(reports.router, prefix=API_PREFIX)
     app.include_router(realtime.router)  # WS /ws/events/{id}; nginx routes /ws/
     app.include_router(monitoring.router)  # /api/v1/admin/metrics, WS /ws/admin/monitor
     return app

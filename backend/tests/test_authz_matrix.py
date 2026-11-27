@@ -117,6 +117,10 @@ MATRIX: dict[tuple[str, str], Rule] = {
     ("GET", "/api/v1/events/{event_id}/seats"): Rule(
         AUTHED, lambda ctx: (f"/api/v1/events/{ctx['published']}/seats", {})
     ),
+    ("GET", "/api/v1/events/{event_id}/reports/sales.xlsx"): Rule(
+        frozenset({"admin", "viewer", "owner"}),
+        lambda ctx: (f"/api/v1/events/{ctx['published']}/reports/sales.xlsx", {}),
+    ),
     ("GET", "/api/v1/events/{event_id}/seat-changes"): Rule(
         AUTHED,
         lambda ctx: (
