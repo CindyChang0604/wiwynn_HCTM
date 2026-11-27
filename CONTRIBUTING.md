@@ -4,7 +4,8 @@
 
 - **commit 與 push 一律由開發者本人執行**，不由自動化工具或 AI 代為提交。
 - **一個 commit 對應一個可驗證的工作項目**（約為開發計畫中的一個 checkbox）：不把整個階段塞進一個 commit，也不為改錯字等瑣碎變更單獨提交。每個階段約 3–8 個 commit。
-- 每個階段完成後，依功能分批 `git add` 與 commit；需求編號（例如 `F3-04`、`DQ-1.3`）寫在內文的 `Refs:` 行，讓 commit 可對照需求追溯矩陣。
+- **以子階段為單位提交**：每個階段拆成 3–4 個子階段（例如「推播管線」「WebSocket 端點」「重新同步」「測試與文件」），每完成一個就提交該段的 1–3 個 commit，讓歷史呈現逐步推進的過程。需求編號（例如 `F3-04`、`DQ-1.3`）寫在內文的 `Refs:` 行，讓 commit 可對照需求追溯矩陣。
+- 歷史說明：Phase 0–4 採「整個階段完成後再按功能分批提交」，因此這些階段的 commit 時間較集中；Phase 5 起改為以子階段提交。commit 時間一律保留真實時間，不改寫。
 - 修正 AI 產生的錯誤時，以獨立的 `fix` commit 提交，並在 `AI_USAGE.md` 引用該 commit。
 - **保留完整 commit 歷史，禁止 squash**（交付要求）。合併分支一律使用 merge commit，或直接在 `main` 上提交。
 - 訊息格式採 [Conventional Commits](https://www.conventionalcommits.org/)：
