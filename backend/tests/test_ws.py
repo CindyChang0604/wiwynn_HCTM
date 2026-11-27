@@ -73,6 +73,7 @@ async def test_viewer_sees_changes_live_in_seq_order(servers, shop, client):
 
 async def test_hello_seq_matches_existing_changes(servers, shop, client):
     await order(client, shop["buyer"], shop["event"], {"seat_ids": shop["seats"][:1]})
+    await relay.number_once()  # the relay numbers committed changes
     (base,) = await servers()
     async with connect(f"{base}/ws/events/{shop['event']}?token={tok(shop['viewer'])}") as ws:
         assert (await recv(ws))["seq"] == 1  # stream resumes after the seat map's seq

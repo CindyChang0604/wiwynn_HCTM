@@ -15,8 +15,10 @@ any one of which alone prevents a double sale:
    even if layers 1-2 had a bug.
 
 Lock order in every transaction: purchase-quota advisory lock -> order row
--> seat rows (ascending id) -> event row (``last_seq``) last. A consistent
-order means no deadlock cycle.
+-> seat rows (ascending id). A consistent order means no deadlock cycle.
+Seat-change events take no lock at all here: the outbox relay numbers them
+after COMMIT (app/realtime/changes.py), so purchases of one event do not
+queue behind each other.
 """
 
 import logging

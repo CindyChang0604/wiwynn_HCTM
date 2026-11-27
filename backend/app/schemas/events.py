@@ -106,6 +106,9 @@ class SeatChangeOut(BaseModel):
     status: Literal["available", "held", "sold"]
     seat_ids: list[int]
     reason: str
+    changed_at_ms: int = Field(
+        description="When the change was written (database clock, Unix epoch ms)."
+    )
 
 
 class SeatChangesOut(BaseModel):

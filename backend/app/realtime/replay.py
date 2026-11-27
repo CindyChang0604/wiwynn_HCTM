@@ -23,7 +23,8 @@ async def changes_since(
     """``seats`` messages with ``since_seq < seq <= upto_seq``, oldest first."""
     rows = (
         await session.execute(
-            text("""SELECT seq, to_status, reason, array_agg(seat_id ORDER BY id) AS seat_ids
+            text("""SELECT seq, to_status, reason, array_agg(seat_id ORDER BY id) AS seat_ids,
+                           floor(extract(epoch FROM min(created_at)) * 1000)::bigint AS at_ms
                     FROM seat_events
                     WHERE event_id = :e AND seq > :since AND seq <= :upto
                     GROUP BY seq, to_status, reason
@@ -34,7 +35,7 @@ async def changes_since(
     ).all()
     return [
         {"type": "seats", "event_id": event_id, "seq": r.seq, "status": r.to_status,
-         "seat_ids": list(r.seat_ids), "reason": r.reason}
+         "seat_ids": list(r.seat_ids), "reason": r.reason, "changed_at_ms": r.at_ms}
         for r in rows
     ]  # fmt: skip
 

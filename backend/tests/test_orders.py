@@ -128,9 +128,16 @@ async def test_viewer_cannot_buy(client, shop, make_user, login):
 
 
 async def test_holding_writes_ordered_seat_events_and_outbox(client, shop, db):
+    from app.realtime import relay
+
     a = shop["seats"]["A"]
     await order(client, shop["h"], shop["event"], {"seat_ids": a[:2]})
     await order(client, shop["h"], shop["event"], {"seat_ids": a[2:3]})
+    # The order transactions leave the changes unnumbered and never touch the
+    # event row (purchases do not queue on it); the relay numbers them.
+    assert await db.fetchval("SELECT last_seq FROM events WHERE id=$1", shop["event"]) == 0
+    assert await db.fetchval("SELECT count(*) FROM outbox WHERE seq IS NULL") == 2
+    assert await relay.number_once() == 2
     rows = await db.fetch(
         "SELECT seq, seat_id, to_status FROM seat_events WHERE event_id=$1 ORDER BY seq, seat_id",
         shop["event"],

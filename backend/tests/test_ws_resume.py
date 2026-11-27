@@ -22,10 +22,11 @@ async def shop(db, make_user, login):
 
 
 async def _changes(client, shop, n: int) -> None:
-    """n seat changes: holds of one seat each."""
+    """n seat changes: holds of one seat each, numbered by the relay (not yet published)."""
     for seat in shop["seats"][:n]:
         r = await order(client, shop["buyer"], shop["event"], {"seat_ids": [seat]})
         assert r.status_code == 201, r.text
+    await relay.number_once()
 
 
 # ---------------------------------------------------------------- since_seq

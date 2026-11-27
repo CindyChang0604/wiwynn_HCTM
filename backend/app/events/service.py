@@ -63,6 +63,24 @@ async def get_event(session: AsyncSession, principal: Principal, event_id: int) 
     return _row_to_dict(row)
 
 
+async def ensure_visible(session: AsyncSession, principal: Principal, event_id: int) -> None:
+    """404 unless the event exists and this user may see it.
+
+    For hot paths that need only the permission, not the event: a WebSocket
+    connection, a gap fill, a seat-map snapshot. ``get_event`` also counts the
+    event's seats, which 2,000 viewers connecting at once turned into 20 million
+    row reads and a saturated database (load test B, LOADTEST.md §8).
+    """
+    found = (
+        await session.execute(
+            text(f"SELECT 1 FROM events e WHERE e.id = :id AND {_VISIBLE}"),
+            {"id": event_id, "me": principal.id, "is_admin": principal.is_admin},
+        )
+    ).first()
+    if found is None:
+        raise AppError(404, "NOT_FOUND", "Event not found")
+
+
 async def create_event(session: AsyncSession, principal: Principal, body: EventCreate) -> dict:
     event_id = (
         await session.execute(
@@ -314,7 +332,7 @@ async def seat_changes(
     """Missed seat changes after ``since_seq`` (gap fill, DESIGN.md Q4.2)."""
     from app.realtime import replay
 
-    await get_event(session, principal, event_id)
+    await ensure_visible(session, principal, event_id)
     newest = await replay.last_seq(session, event_id)
     if since_seq > newest:
         raise AppError(

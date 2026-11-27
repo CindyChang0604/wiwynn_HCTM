@@ -6,7 +6,8 @@ Protocol (server -> client, JSON text frames):
                  The stream starts after seq 42. Load the seat map
                  (``GET /api/v1/events/{id}/seats``, which carries its own seq)
                  and apply only changes with a higher seq.
-* ``seats``      ``{"type":"seats","seq":43,"status":"held","seat_ids":[...],...}``
+* ``seats``      ``{"type":"seats","seq":43,"status":"held","seat_ids":[...],...}``;
+                 ``changed_at_ms`` is when the change was written (DB clock), for latency
                  Exactly one per committed change, in seq order. Delivery is
                  at-least-once: drop a seq you already applied.
 * ``heartbeat``  ``{"type":"heartbeat","seq":43}`` the newest seq sent so far.
@@ -41,7 +42,7 @@ from app.auth.service import Principal, resolve_principal
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.errors import AppError
-from app.events.service import get_event
+from app.events.service import ensure_visible
 from app.realtime import replay
 from app.realtime.hub import (
     CLOSE_NOT_FOUND,
@@ -92,7 +93,7 @@ async def event_stream(ws: WebSocket, event_id: int) -> None:
     claims, principal = auth
     try:
         async with get_sessionmaker()() as session:  # released before streaming
-            await get_event(session, principal, event_id)
+            await ensure_visible(session, principal, event_id)
     except AppError:
         await ws.close(CLOSE_NOT_FOUND, "event not found")
         return
