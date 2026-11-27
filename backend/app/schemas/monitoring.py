@@ -68,3 +68,19 @@ class AlertOut(BaseModel):
     acked_at: datetime | None
     acked_by: int | None
     occurrences: int
+
+
+class LogEntry(BaseModel):
+    id: int
+    ts: datetime
+    request_id: str | None
+    service: str = Field(description="api, worker or payment-mock")
+    instance_id: str
+    level: str
+    method: str | None
+    path: str | None
+    status: int | None
+    duration_ms: float | None
+    user_id: int | None
+    message: str | None
+    extra: dict = Field(description="logger name, exception text, other fields")

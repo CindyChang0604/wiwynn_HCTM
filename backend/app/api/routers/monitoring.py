@@ -29,7 +29,7 @@ from app.core.db import get_session, get_sessionmaker
 from app.core.errors import AppError
 from app.monitoring.query import system_metrics
 from app.realtime.hub import CLOSE_UNAUTHENTICATED
-from app.schemas.monitoring import AlertOut, SystemMetrics
+from app.schemas.monitoring import AlertOut, LogEntry, SystemMetrics
 
 router = APIRouter(tags=["monitoring"])
 
@@ -214,3 +214,50 @@ async def ack_alert(
         raise AppError(404, "NOT_FOUND", "Alert not found")
     await session.commit()
     return dict(row._mapping)
+
+
+# -------------------------------------------------------------------- logs
+@router.get(
+    "/api/v1/admin/logs",
+    response_model=list[LogEntry],
+    summary="Log lines of every service; with request_id: one request end to end",
+)
+async def get_logs(
+    request_id: str | None = Query(
+        None, max_length=64, description="All lines of this request, oldest first"
+    ),
+    service: Literal["api", "worker", "payment-mock"] | None = None,
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = Query(
+        None, description="Only this level and above"
+    ),
+    limit: int = Query(200, ge=1, le=1000),
+    _: Principal = AdminOnly,
+    session: AsyncSession = Depends(get_session),
+):
+    """With ``request_id``: every line any service wrote for that request (API,
+    the background jobs it caused, the payment provider and its callback), in
+    time order. Without: the newest lines, optionally filtered."""
+    where, params = [], {"n": limit}
+    if request_id:
+        where.append("request_id = :rid")
+        params["rid"] = request_id
+    if service:
+        where.append("service = :svc")
+        params["svc"] = service
+    if level:
+        where.append("level = ANY(:levels)")
+        params["levels"] = _LEVELS[_LEVELS.index(level) :]
+    sql = f"""SELECT id, ts, request_id, service, instance_id, level, method, path, status,
+                     duration_ms, user_id, message, extra
+              FROM access_logs {"WHERE " + " AND ".join(where) if where else ""}
+              ORDER BY {"ts, id" if request_id else "id DESC"} LIMIT :n"""
+    rows = (await session.execute(text(sql), params)).all()
+    out = []
+    for r in rows:
+        d = dict(r._mapping)
+        d["extra"] = json.loads(d["extra"]) if isinstance(d["extra"], str) else (d["extra"] or {})
+        out.append(d)
+    return out
+
+
+_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
