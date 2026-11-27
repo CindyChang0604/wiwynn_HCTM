@@ -1,0 +1,10 @@
+zone_code,row_label,seat_number
+VIP,R1,1
+VIP,R1,2
+ZZZ,R1,3
+VIP,,4
+VIP,R1,abc
+VIP,R1,0
+VIP,R1,1
+A,R1,1
+A,R1

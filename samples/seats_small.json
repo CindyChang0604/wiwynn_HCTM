@@ -1,0 +1,152 @@
+[
+ {
+  "zone_code": "VIP",
+  "row_label": "R1",
+  "seat_number": 1
+ },
+ {
+  "zone_code": "VIP",
+  "row_label": "R1",
+  "seat_number": 2
+ },
+ {
+  "zone_code": "VIP",
+  "row_label": "R1",
+  "seat_number": 3
+ },
+ {
+  "zone_code": "VIP",
+  "row_label": "R1",
+  "seat_number": 4
+ },
+ {
+  "zone_code": "VIP",
+  "row_label": "R1",
+  "seat_number": 5
+ },
+ {
+  "zone_code": "VIP",
+  "row_label": "R1",
+  "seat_number": 6
+ },
+ {
+  "zone_code": "VIP",
+  "row_label": "R1",
+  "seat_number": 7
+ },
+ {
+  "zone_code": "VIP",
+  "row_label": "R1",
+  "seat_number": 8
+ },
+ {
+  "zone_code": "VIP",
+  "row_label": "R1",
+  "seat_number": 9
+ },
+ {
+  "zone_code": "VIP",
+  "row_label": "R1",
+  "seat_number": 10
+ },
+ {
+  "zone_code": "A",
+  "row_label": "R1",
+  "seat_number": 1
+ },
+ {
+  "zone_code": "A",
+  "row_label": "R1",
+  "seat_number": 2
+ },
+ {
+  "zone_code": "A",
+  "row_label": "R1",
+  "seat_number": 3
+ },
+ {
+  "zone_code": "A",
+  "row_label": "R1",
+  "seat_number": 4
+ },
+ {
+  "zone_code": "A",
+  "row_label": "R1",
+  "seat_number": 5
+ },
+ {
+  "zone_code": "A",
+  "row_label": "R1",
+  "seat_number": 6
+ },
+ {
+  "zone_code": "A",
+  "row_label": "R1",
+  "seat_number": 7
+ },
+ {
+  "zone_code": "A",
+  "row_label": "R1",
+  "seat_number": 8
+ },
+ {
+  "zone_code": "A",
+  "row_label": "R1",
+  "seat_number": 9
+ },
+ {
+  "zone_code": "A",
+  "row_label": "R1",
+  "seat_number": 10
+ },
+ {
+  "zone_code": "B",
+  "row_label": "R1",
+  "seat_number": 1
+ },
+ {
+  "zone_code": "B",
+  "row_label": "R1",
+  "seat_number": 2
+ },
+ {
+  "zone_code": "B",
+  "row_label": "R1",
+  "seat_number": 3
+ },
+ {
+  "zone_code": "B",
+  "row_label": "R1",
+  "seat_number": 4
+ },
+ {
+  "zone_code": "B",
+  "row_label": "R1",
+  "seat_number": 5
+ },
+ {
+  "zone_code": "B",
+  "row_label": "R1",
+  "seat_number": 6
+ },
+ {
+  "zone_code": "B",
+  "row_label": "R1",
+  "seat_number": 7
+ },
+ {
+  "zone_code": "B",
+  "row_label": "R1",
+  "seat_number": 8
+ },
+ {
+  "zone_code": "B",
+  "row_label": "R1",
+  "seat_number": 9
+ },
+ {
+  "zone_code": "B",
+  "row_label": "R1",
+  "seat_number": 10
+ }
+]

@@ -1,0 +1,13 @@
+{
+  "title": "2027 星光巡迴演唱會 台北站",
+  "description": "範例活動，區域代碼與 samples/ 內的座位檔一致。",
+  "category": "concert",
+  "venue": "台北小巨蛋",
+  "sale_start_at": "2026-12-01T04:00:00Z",
+  "sale_end_at": "2027-03-01T15:59:59Z",
+  "zones": [
+    {"zone_code": "VIP", "name": "搖滾區", "price": 4800},
+    {"zone_code": "A", "name": "看台 A 區", "price": 3200},
+    {"zone_code": "B", "name": "看台 B 區", "price": 1800}
+  ]
+}
