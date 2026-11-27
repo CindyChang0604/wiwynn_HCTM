@@ -71,6 +71,12 @@ async def clean_db(tables: list[str]):
     await redis.flushdb()
     await redis.aclose()
     yield
+    # Each test runs in its own event loop: drop the app's loop-bound clients.
+    from app.core.db import dispose_engine
+    from app.core.redis import close_redis
+
+    await close_redis()
+    await dispose_engine()
 
 
 @pytest.fixture
@@ -93,9 +99,39 @@ async def client(app):
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
-    # Each test has its own event loop; drop loop-bound clients.
-    from app.core.db import dispose_engine
-    from app.core.redis import close_redis
 
-    await close_redis()
-    await dispose_engine()
+
+# ---------------------------------------------------------------- auth helpers
+PASSWORD = "password123"
+
+
+@pytest.fixture
+def make_user(db):
+    """Insert a user directly and return its id."""
+    from app.auth.security import hash_password
+
+    hashed = hash_password(PASSWORD)  # one hash per test is enough
+
+    async def _make(email: str, role: str = "user", active: bool = True) -> int:
+        return await db.fetchval(
+            """INSERT INTO users (email, password_hash, display_name, role, is_active)
+               VALUES ($1, $2, $1, $3, $4) RETURNING id""",
+            email,
+            hashed,
+            role,
+            active,
+        )
+
+    return _make
+
+
+@pytest.fixture
+def login(client):
+    """Log in through the API and return an Authorization header."""
+
+    async def _login(email: str, password: str = PASSWORD) -> dict[str, str]:
+        r = await client.post("/api/v1/auth/login", json={"email": email, "password": password})
+        assert r.status_code == 200, r.text
+        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    return _login
