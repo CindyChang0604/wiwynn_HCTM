@@ -122,3 +122,25 @@ async def test_email_is_unique_case_insensitively(db):
     await db.execute("INSERT INTO users (email, password_hash) VALUES ('A@x.com', 'h')")
     with pytest.raises(asyncpg.UniqueViolationError):
         await db.execute("INSERT INTO users (email, password_hash) VALUES ('a@X.com', 'h')")
+
+
+async def test_every_foreign_key_has_a_usable_index(db):
+    """Deleting a referenced row checks the referencing table; without a full
+    (non-partial) index whose first column is the FK column, that check scans
+    the whole table once per deleted row. order_items(seat_id) lacked one, and
+    deleting a 10,000-seat event next to 1.25 M order lines hung (LOADTEST.md §8.6).
+    Tables whose FK columns only ever point at a handful of rows are exempt."""
+    exempt = {("alerts", "acked_by"), ("audit_logs", "actor_id"),
+              ("import_jobs", "created_by")}  # fmt: skip
+    rows = await db.fetch(
+        """SELECT c.conrelid::regclass::text AS tbl, a.attname AS col
+           FROM pg_constraint c
+           JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+           WHERE c.contype = 'f' AND array_length(c.conkey, 1) = 1
+             AND NOT EXISTS (
+                 SELECT 1 FROM pg_index i
+                 WHERE i.indrelid = c.conrelid AND i.indkey[0] = c.conkey[1]
+                   AND i.indpred IS NULL)"""
+    )
+    missing = {(r["tbl"], r["col"]) for r in rows} - exempt
+    assert missing == set()
