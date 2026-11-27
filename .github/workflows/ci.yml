@@ -24,6 +24,13 @@ jobs:
       # Same command developers run locally.
       - run: ./scripts/test.sh
 
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # The front end has no build step and no dependencies: Node's own test runner.
+      - run: node --test proxy/tests/*.test.mjs
+
   compose-smoke:
     runs-on: ubuntu-latest
     steps:
@@ -38,6 +45,8 @@ jobs:
           done
           curl -fsS http://localhost:8080/readyz
           curl -fsS http://localhost:8080/api/v1/openapi.json > /dev/null
+          curl -fsS http://localhost:8080/ | grep -q 'js/app.js'
+          curl -fsS http://localhost:8080/js/app.js > /dev/null
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail=200

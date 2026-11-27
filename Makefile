@@ -1,4 +1,4 @@
-.PHONY: up down logs ps test lint fmt psql reset
+.PHONY: up down logs ps test test-frontend lint fmt psql reset
 
 up:          ## Build and start every service
 	docker compose up -d --build
@@ -17,6 +17,9 @@ ps:          ## Show service status
 
 test:        ## Run all tests against a real PostgreSQL (one command, QA-03)
 	./scripts/test.sh
+
+test-frontend: ## Front-end unit tests (seat stream protocol, seat map layout); needs Node 18+
+	node --test proxy/tests/*.test.mjs
 
 lint:        ## Lint the backend
 	docker compose -f docker-compose.test.yml run --rm --no-deps tests ruff check .
