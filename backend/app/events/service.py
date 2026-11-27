@@ -306,3 +306,30 @@ async def seat_map(session: AsyncSession, principal: Principal, event_id: int) -
         "zones": event["zones"],
         "seats": [dict(r._mapping) for r in seats],
     }
+
+
+async def seat_changes(
+    session: AsyncSession, principal: Principal, event_id: int, since_seq: int, limit: int
+) -> dict:
+    """Missed seat changes after ``since_seq`` (gap fill, DESIGN.md Q4.2)."""
+    from app.realtime import replay
+
+    await get_event(session, principal, event_id)
+    newest = await replay.last_seq(session, event_id)
+    if since_seq > newest:
+        raise AppError(
+            422,
+            "SEQ_AHEAD",
+            "since_seq is ahead of the event",
+            f"The newest seq of this event is {newest}; reload the seat map.",
+        )
+    changes = await replay.changes_since(session, event_id, since_seq, newest, limit)
+    await session.commit()
+    last_returned = changes[-1]["seq"] if changes else since_seq
+    return {
+        "event_id": event_id,
+        "since_seq": since_seq,
+        "last_seq": newest,
+        "changes": changes,
+        "has_more": last_returned < newest,
+    }

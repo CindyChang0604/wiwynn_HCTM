@@ -99,6 +99,23 @@ class SeatOut(BaseModel):
     status: Literal["available", "held", "sold"]
 
 
+class SeatChangeOut(BaseModel):
+    type: Literal["seats"] = "seats"
+    event_id: int
+    seq: int
+    status: Literal["available", "held", "sold"]
+    seat_ids: list[int]
+    reason: str
+
+
+class SeatChangesOut(BaseModel):
+    event_id: int
+    since_seq: int
+    last_seq: int = Field(description="The event's newest seq when this page was read.")
+    changes: list[SeatChangeOut] = Field(description="Oldest first; same shape as live messages.")
+    has_more: bool = Field(description="Ask again with since_seq = the last change's seq.")
+
+
 class SeatMapOut(BaseModel):
     event_id: int
     seq: int = Field(

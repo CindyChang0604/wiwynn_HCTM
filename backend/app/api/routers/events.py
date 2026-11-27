@@ -11,7 +11,16 @@ from app.core.db import get_session
 from app.core.etag import etag, parse_if_match
 from app.core.pagination import DEFAULT_LIMIT, MAX_LIMIT, Page
 from app.events import service
-from app.schemas.events import EventCreate, EventOut, EventPatch, EventStatus, SeatMapOut, SortKey
+from app.realtime.replay import MAX_REPLAY
+from app.schemas.events import (
+    EventCreate,
+    EventOut,
+    EventPatch,
+    EventStatus,
+    SeatChangesOut,
+    SeatMapOut,
+    SortKey,
+)
 
 router = APIRouter(prefix="/events", tags=["events"])
 
@@ -146,3 +155,19 @@ async def seat_map(
     session: AsyncSession = Depends(get_session),
 ):
     return await service.seat_map(session, principal, event_id)
+
+
+@router.get(
+    "/{event_id}/seat-changes",
+    response_model=SeatChangesOut,
+    summary="Seat changes after a seq (fill a gap in the live stream)",
+    responses={422: {"description": "since_seq is ahead of the event (SEQ_AHEAD)"}},
+)
+async def seat_changes(
+    event_id: int,
+    since_seq: int = Query(..., ge=0, description="The last seq you applied."),
+    limit: int = Query(MAX_REPLAY, ge=1, le=MAX_REPLAY),
+    principal: Principal = CurrentUser,
+    session: AsyncSession = Depends(get_session),
+):
+    return await service.seat_changes(session, principal, event_id, since_seq, limit)

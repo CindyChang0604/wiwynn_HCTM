@@ -15,6 +15,12 @@ Protocol (server -> client, JSON text frames):
 * ``resync_required`` you fell behind (slow connection) or the server's
                  stream was interrupted: reload the seat map.
 
+Reconnecting: pass ``?since_seq=<last seq you applied>``. After ``hello`` the
+server first sends every change you missed (up to 1000; beyond that, or for a
+seq the server never issued, it sends ``resync_required``), then goes live.
+``GET /api/v1/events/{id}/seat-changes?since_seq=`` does the same over HTTP,
+for a gap noticed mid-stream.
+
 Authentication: browsers cannot set headers on a WebSocket, so the access
 token is sent as ``?token=`` (an ``Authorization: Bearer`` header also works).
 The connection is accepted first and then closed with an application code,
@@ -29,7 +35,6 @@ import asyncio
 import contextlib
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from sqlalchemy import text
 
 from app.auth.security import TokenClaims, decode_access_token
 from app.auth.service import Principal, resolve_principal
@@ -37,6 +42,7 @@ from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.errors import AppError
 from app.events.service import get_event
+from app.realtime import replay
 from app.realtime.hub import (
     CLOSE_NOT_FOUND,
     CLOSE_UNAUTHENTICATED,
@@ -100,18 +106,38 @@ async def event_stream(ws: WebSocket, event_id: int) -> None:
     hub.register(conn)
     try:
         async with get_sessionmaker()() as session:
-            conn.hello_seq = (
-                await session.execute(
-                    text("SELECT last_seq FROM events WHERE id = :id"), {"id": event_id}
-                )
-            ).scalar_one()
+            conn.hello_seq = await replay.last_seq(session, event_id)
         await ws.send_text(
             dumps({"type": "hello", "event_id": event_id, "seq": conn.hello_seq,
                     "heartbeat_seconds": settings.ws_heartbeat_seconds})
         )  # fmt: skip
+        if "since_seq" in ws.query_params:
+            await _replay(ws, conn, ws.query_params["since_seq"])
         await _run(ws, hub, conn, settings.ws_heartbeat_seconds)
     finally:
         hub.unregister(conn)
+
+
+async def _replay(ws: WebSocket, conn: Connection, raw: str) -> None:
+    """Resume after a reconnect: send what the client missed, then go live.
+
+    Replayed messages are sent before the live queue is drained; a live
+    message for a seq that was also replayed is a duplicate the client drops.
+    """
+    try:
+        since = int(raw)
+    except ValueError:
+        since = -1
+    if since < 0 or since > conn.hello_seq:
+        await ws.send_text(dumps({"type": "resync_required", "reason": "invalid_since_seq"}))
+        return
+    if conn.hello_seq - since > replay.MAX_REPLAY:
+        await ws.send_text(dumps({"type": "resync_required", "reason": "too_far_behind"}))
+        return
+    async with get_sessionmaker()() as session:
+        changes = await replay.changes_since(session, conn.event_id, since, conn.hello_seq)
+    for change in changes:
+        await ws.send_text(dumps(change))
 
 
 async def _run(ws: WebSocket, hub: Hub, conn: Connection, heartbeat_s: float) -> None:

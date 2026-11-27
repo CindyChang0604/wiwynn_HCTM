@@ -111,6 +111,13 @@ MATRIX: dict[tuple[str, str], Rule] = {
     ("GET", "/api/v1/events/{event_id}/seats"): Rule(
         AUTHED, lambda ctx: (f"/api/v1/events/{ctx['published']}/seats", {})
     ),
+    ("GET", "/api/v1/events/{event_id}/seat-changes"): Rule(
+        AUTHED,
+        lambda ctx: (
+            f"/api/v1/events/{ctx['published']}/seat-changes",
+            {"params": {"since_seq": 0}},
+        ),
+    ),
     # ---- seat imports: readable only by the event owner or an admin
     ("POST", "/api/v1/events/{event_id}/seat-imports"): Rule(
         OWNER_OR_ADMIN,
