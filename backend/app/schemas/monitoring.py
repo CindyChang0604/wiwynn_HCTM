@@ -1,0 +1,54 @@
+"""Monitoring API shapes (F4-01)."""
+
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+
+class MetricPoint(BaseModel):
+    ts: datetime = Field(description="Start of the second (UTC).")
+    requests: int
+    rps: int
+    errors_4xx: int
+    errors_5xx: int
+    error_rate: float = Field(description="(4xx + 5xx) / requests of this second, all replicas.")
+    error_5xx_rate: float
+    p50_ms: float | None
+    p95_ms: float | None
+    p99_ms: float | None = Field(description="From the merged histogram of all replicas.")
+    ws_connections: int
+    instances: int = Field(description="API replicas that delivered a row for this second.")
+    counters: dict[str, float] = Field(description="Business counters summed over replicas.")
+    partial: bool = Field(description="A live replica has not delivered this second yet.")
+
+
+class MetricSummary(BaseModel):
+    seconds: int = Field(description="Complete seconds summarised (up to 10).")
+    requests: int = 0
+    rps: float
+    error_rate: float
+    error_5xx_rate: float
+    p50_ms: float | None
+    p95_ms: float | None
+    p99_ms: float | None
+    ws_connections: int = 0
+    counters: dict[str, float]
+
+
+class InstanceStatus(BaseModel):
+    instance_id: str
+    service: str = Field(description="api or worker")
+    last_ts: datetime
+    silent_for_seconds: float
+    reporting: bool
+    clock_skew_seconds: float = Field(
+        description="Positive: this process's clock is behind the database clock."
+    )
+
+
+class SystemMetrics(BaseModel):
+    window_seconds: int
+    complete_until: datetime | None
+    points: list[MetricPoint]
+    summary: MetricSummary
+    instances: list[InstanceStatus]
