@@ -10,6 +10,7 @@ testpaths = ["tests"]
 addopts = "-ra -q"
 markers = [
     "concurrency: tests that fire many requests at once against the real database",
+    "slow: long-running tests (100k-row import)",
 ]
 
 [tool.ruff]
