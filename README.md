@@ -1,6 +1,6 @@
 # 高併發活動搶票與即時監控平台（wiwynn_HCTM）
 
-> 狀態：開發中（Phase 7 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
+> 狀態：開發中（Phase 8 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
 
 ## 專案介紹
 
@@ -20,7 +20,7 @@
 | 快取 / 訊息 | Redis 7（憑證撤銷快取、推播扇出、限流） |
 | 背景工作 | asyncio worker，佇列存於 PostgreSQL（`SKIP LOCKED`） |
 | 即時推送 | WebSocket |
-| 前端 | React + Vite + TypeScript、Recharts |
+| 前端 | 原生 JavaScript（ES modules）、Canvas 座位圖與圖表；無建置步驟、無外部套件（[ADR 0002](docs/adr/0002-frontend-without-build.md)） |
 | 反向代理 | Nginx |
 | 測試 / 壓測 | pytest、k6 |
 | 部署 | Docker、Docker Compose |
@@ -56,7 +56,7 @@ docker compose up -d --build
 
 | 網址 | 內容 |
 | --- | --- |
-| <http://localhost:8080> | 前端（目前為說明頁，Phase 8 完成） |
+| <http://localhost:8080> | 操作介面：搶票、我的訂單、活動管理；管理者另有監控、使用者、訂單、日誌 |
 | <http://localhost:8080/api/v1/docs> | API 互動式文件（Swagger UI） |
 | <http://localhost:8080/api/v1/redoc> | API 文件（ReDoc） |
 | <http://localhost:8080/readyz> | 就緒檢查（資料庫與 Redis 皆可連線時回 200） |
@@ -117,6 +117,27 @@ TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@hctm.local","password":"Admin#2026"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
 curl -s http://localhost:8080/api/v1/auth/me -H "Authorization: Bearer $TOKEN"
+```
+
+## 操作介面（五分鐘導覽）
+
+打開 <http://localhost:8080>，用上方「測試帳號」登入。
+
+| 想看什麼 | 怎麼做 |
+| --- | --- |
+| 即時座位圖 | 用 `user@hctm.local` 登入 → 活動 → 開賣中的活動。開兩個瀏覽器視窗看同一個活動，一邊下單，另一邊約 0.1 秒內就會變色 |
+| 下單與付款 | 在座位圖點選座位（最多 4 張），或切到「依區域配位」→ 下單 → 結帳頁有保留倒數 → 「模擬付款成功／失敗」→ 等待金流回呼 |
+| 活動管理 | 「我的活動」→ 建立活動 → 上傳 `samples/seats_small.csv`（可看到進度條與錯誤報告）→ 發布 → 下載銷售報表 |
+| 即時監控與告警 | 用 `admin@hctm.local` 登入 → 監控：每秒 RPS、p50/p95/p99、錯誤率、連線數、業務指標；告警會即時跳出，可按「確認處理中」 |
+| 一個請求的完整經過 | 管理者 → 日誌：輸入任一回應的 `X-Request-ID`，依時間列出 API、worker、模擬金流的日誌 |
+| 使用者管理 | 管理者 → 使用者：改角色或停用，該使用者的登入立即失效 |
+
+座位圖用 Canvas 繪製，一萬個座位只有一個元素。即時更新依 `seq` 套用、去重、補洞，斷線會自動重連並補回漏掉的變更（DESIGN.md Q4.2）。
+
+前端單元測試（需要 Node 18 以上）：
+
+```bash
+make test-frontend      # 等同 node --test proxy/tests/*.test.mjs
 ```
 
 ## 座位匯入
@@ -228,7 +249,7 @@ make test          # 等同 ./scripts/test.sh
 | [`scripts/drill_kill9.py`](scripts/drill_kill9.py) | kill -9 故障演練（Q2.2） |
 | [`scripts/drill_alert.py`](scripts/drill_alert.py) | 告警注入演練（Q6.2） |
 | [`.env.example`](.env.example) | 所有可調整參數與說明 |
-| [`docs/adr/`](docs/adr/) | 架構決策紀錄 |
+| [`docs/adr/`](docs/adr/) | 架構決策紀錄（0001 技術選型、0002 前端不使用建置工具） |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | commit 與分支規範 |
 
 ## 已知問題與未完成項目

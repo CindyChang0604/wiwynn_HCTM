@@ -23,8 +23,8 @@
 | 即時推送 | WebSocket（FastAPI 原生） | 雙向、可帶心跳與 seq；k6 可壓測 |
 | 模擬金流 | 獨立 FastAPI 服務 `payment-mock` | 獨立容器才能展示跨服務 request_id 追蹤與回呼重送 |
 | 反向代理 | Nginx | 負載平衡多個 API 副本、WebSocket 升級、注入 `X-Request-ID` |
-| 前端 | React + Vite + TypeScript | 生態成熟、AI 產生樣板效率高；座位圖用 Canvas |
-| 圖表 | Recharts | 監控後台每秒更新的折線圖 |
+| 前端 | ~~React + Vite + TypeScript~~ → 原生 JavaScript（ES modules），見 [ADR 0002](0002-frontend-without-build.md) | 生態成熟、AI 產生樣板效率高；座位圖用 Canvas |
+| 圖表 | ~~Recharts~~ → Canvas 自繪，見 ADR 0002 | 監控後台每秒更新的折線圖 |
 | Excel 匯出 | XlsxWriter（`constant_memory` 模式） | 逐列寫出、記憶體固定，滿足 50 萬筆 / 512MB |
 | 密碼雜湊 | argon2（argon2-cffi） | 現行建議演算法 |
 | 憑證 | 短效 JWT（含 `sid`、`ver`）+ 伺服端 `sessions` 表 + 使用者 `token_version` | 登出 / 停用 / 改角色可立即失效 |

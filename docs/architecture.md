@@ -1,6 +1,6 @@
 # 系統架構
 
-> 更新至 Phase 7。標示「規劃」的資料流會在後續階段實作，並隨之更新本圖。
+> 更新至 Phase 8。標示「規劃」的資料流會在後續階段實作，並隨之更新本圖。
 
 ## 元件與資料流
 
@@ -59,6 +59,7 @@ flowchart LR
 5. **座位匯入（已實作，P3）**：api 收檔、計算 SHA-256、建立 job 並存檔於 `import_files` → worker 以 `SKIP LOCKED` 認領 → 解析驗證 → `COPY` 進暫存表 → 單一交易寫入座位、錯誤報告與 job 狀態。進度另以短交易更新，並經同一條推播通道即時送到 WebSocket（`import_progress`）。
 6. **追蹤（已實作，P6）**：proxy 產生或沿用 `X-Request-ID` → api 沿用，並存進訂單、付款、匯入 job → worker 處理這些工作時沿用原本的 id → payment-mock 收到並在回呼帶回。三個服務的日誌都寫入 `access_logs`，`GET /api/v1/admin/logs?request_id=` 依時間排序查出完整經過。
 7. **報表（已實作，P7）**：api 以 server-side cursor 每批 2000 筆讀取已付款訂單 → 執行緒內以 XlsxWriter `constant_memory` 寫入暫存檔 → 串流回傳後刪除。摘要與區域彙總為 SQL 聚合。每個副本同時只跑一個匯出。
+8. **操作介面（已實作，P8）**：nginx 直接提供 `proxy/html/` 的靜態檔（原生 ES modules，無建置步驟）。座位頁先取快照，再以 `since_seq` 連上 `/ws/events/{id}`，依 seq 套用、補洞、重連（`js/stream.js`，與 `watch.py` 同一套協議）。監控頁以一條 `/ws/admin/monitor` 接收每秒指標與告警。
 
 ## 服務一覽
 

@@ -578,6 +578,10 @@ RESULT: alert 61.1s after the payment started (threshold ALERT_PAYMENT_STUCK_SEC
 | 報表的記憶體 | server-side cursor 每批 2000 筆 + XlsxWriter `constant_memory` + 暫存檔 | 一次查出全部；openpyxl 一般模式 | 記憶體不隨訂單數成長；代價是工作表必須依列順序寫入、寫完不能回頭改 | `test_memory_does_not_grow_with_the_number_of_orders` |
 | 同時匯出 | 每個副本同時只跑一個，第二個回 429 + `Retry-After` | 不限制；全系統排隊 | 單一副本的記憶體可預測；其他副本仍可接受匯出 | `test_one_export_at_a_time_per_replica` |
 | 報表的時區 | 由 PostgreSQL `AT TIME ZONE` 轉換，表頭標明時區 | 在 Python 逐列轉換 | 少一次逐列計算；時區名稱先以 `zoneinfo` 驗證 | `test_times_are_in_the_requested_zone_and_say_so` |
+| 前端技術 | 原生 JavaScript（ES modules），nginx 直接提供，無建置步驟 | React + Vite + TypeScript（ADR 0001 原案） | 一行指令啟動、離線可用、少一個會失敗的建置環節；代價是沒有型別檢查與元件框架。見 ADR 0002 | `node --test proxy/tests/*.test.mjs` |
+| 座位圖的繪製 | 一個 Canvas；變更只重畫受影響的座位，同一畫格內合併 | 每座位一個 DOM 元素；虛擬化列表 | 一萬個座位仍流暢；代價是無障礙需另外提供文字（游標提示、計數） | `seatmap.test.mjs`、瀏覽器實測 |
+| 座位圖的上限 | 超過 20,000 席不載入座位圖，只提供依區域配位 | 一律載入 | 避免 125 萬席的壓測活動把瀏覽器卡死；需求是一萬席 | 瀏覽器實測 |
+| 前端快取 | nginx 對靜態檔送 `Cache-Control: no-cache`（每次 304 重新驗證） | 雜湊檔名 + 長效快取 | 無建置就沒有雜湊檔名；重新驗證讓部署立即生效 | 瀏覽器實測 |
 
 ## 8. 報表匯出（F5-01 ～ F5-04）
 
