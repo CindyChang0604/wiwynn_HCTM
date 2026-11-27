@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.core.db import dispose_engine, get_engine
 from app.core.logging import setup_logging
 from app.core.redis import close_redis
+from app.imports.worker import run_import_jobs
 
 log = logging.getLogger("worker")
 
@@ -35,6 +36,7 @@ async def _heartbeat() -> None:
 # Later phases append their tasks here.
 TASKS: list[PeriodicTask] = [
     PeriodicTask("heartbeat", 30.0, _heartbeat),
+    PeriodicTask("seat-imports", get_settings().worker_poll_interval_ms / 1000, run_import_jobs),
 ]
 
 
