@@ -120,11 +120,79 @@ FAILED tests/test_orders_concurrency.py::test_overlapping_seat_sets_never_double
 
 ### 2.1 「資料庫已改、其他部分還不知道」的時間窗
 
-TODO(P5)：至少 3 個時間窗與最危險的一個。
+| # | 時間窗 | 誰還不知道 | 會造成什麼 | 如何自行收斂 | 驗證 |
+| --- | --- | --- | --- | --- | --- |
+| ① | 交易已提交，outbox 尚未發布到 Redis | 所有觀看者 | 畫面晚一點更新（正常約 50ms，worker 掛掉時直到重啟） | outbox 列與業務變更同一交易提交，relay 重啟後從 `published_at IS NULL` 繼續；發布後、標記前當機只會重送（同 seq，客戶端丟棄） | `test_nothing_is_lost_when_redis_is_down`、`test_crash_between_publish_and_mark_only_duplicates`、演練 B |
+| ② | 已發布到 Redis，某個 API 副本尚未推給客戶端（副本與 Redis 斷線、客戶端斷線） | 該副本 / 該客戶端 | 畫面停在舊狀態 | 副本重連 Redis 後對所有連線送 `resync_required`；客戶端以 seq 缺號或心跳發現落後，以 `since_seq` 補齊（Q4.2） | `test_redis_reconnect_asks_clients_to_resync`、`test_every_client_converges_to_the_database` |
+| ③ | 鎖位已到期，逾時 worker 尚未釋放 | 想買該座位的人 | 座位多被占用至多約 1 秒（worker 每秒掃描）；worker 掛掉時直到重啟 | 判斷用資料庫時鐘，worker 重啟後一次處理所有到期訂單（Q2.3） | `test_expiry_releases_seats_without_sleeping` |
+| ④ | **金流已扣款，付款成功的回呼尚未進來**（API 掛掉、回呼重試用盡、處理回呼途中當機） | **我們的資料庫** | **買家已付錢、訂單仍是待付款；鎖位到期後座位被釋放並賣給別人** | 對帳 worker（`app/payments/reconcile.py`）向金流查詢逾 10 秒仍 pending 的付款，以與回呼相同的冪等函式套用結果（Q2.2） | `tests/test_reconcile.py`、演練 A |
+| ⑤ | 匯入 job 寫到一半 worker 當機 | 活動擁有者 | 進度停住 | 寫入在單一交易，當機即整批回滾；心跳逾時後由其他 worker 以新 token 接手重做 | `test_a_slow_worker_whose_job_was_reclaimed_cannot_double_import` |
+| ⑥ | 登出 / 停權已寫入 DB，Redis 憑證快取尚未更新、WebSocket 尚未斷線 | 其他 API 副本 | 舊 token 多用一瞬間 | DB 先寫、快取後寫（Q5.1）；WebSocket 由 `hctm:auth` 通知立即斷線，另每次心跳重新驗證 | `test_logout_closes_the_stream_immediately`、`test_revocation_is_caught_by_heartbeat_even_without_the_announcement` |
+
+**最危險的是 ④**，原因有三：
+1. 牽涉金錢：買家付了錢卻拿不到票，是客訴與法律責任，不只是畫面延遲。
+2. 會擴大成超賣般的結果：鎖位到期後座位回到可售，被第二人買走；第一人的錢已被扣。
+3. 我們無法從自己的系統察覺：資料庫內一切看起來都「一致」（一筆待付款訂單），真相只在金流那邊。①②③⑤⑥ 最壞只是延遲，且由我們自己的資料就能修復。
 
 ### 2.2 在最危險時刻 `kill -9` 之後如何收斂
 
-TODO(P9)：實際演練紀錄、收斂時間、是否需要人工介入。
+**機制**：
+- 回呼與對帳走**同一個**冪等函式 `apply_payment_result`（`app/orders/service.py`）：先 `SELECT … FOR UPDATE` 鎖付款列，非 `pending` 即視為重複、什麼都不做。回呼、重送的回呼、對帳三者怎麼交錯，都只會生效一次（`test_callback_and_reconciliation_settle_once`）。
+- 對帳 worker（`app/payments/reconcile.py`，每 5 秒）只看 `status = 'pending'` 且建立超過 `PAYMENT_RECONCILE_AFTER_SECONDS`（10 秒）的付款，向金流 `GET /payments/{id}` 查詢：
+
+  | 金流回答 | 處理 |
+  | --- | --- |
+  | succeeded | 訂單改為已付款、座位改為已售，並照常寫 outbox 推播；若鎖位已到期，則標記 `needs_refund`（與遲到回呼相同規則，Q1.2） |
+  | failed | 付款標記失敗，訂單維持待付款，買家可在鎖位內重試 |
+  | pending / 無法連線 | 下一輪再問 |
+  | 查無此筆，且已超過 `PAYMENT_UNKNOWN_FAIL_SECONDS`（300 秒） | 付款標記失敗（金流沒有紀錄代表沒有扣款） |
+  | 金額不符 | 不處理，記錄 error，**需要人工**（可能是竄改或金流錯誤，不應自動決定） |
+
+- 對帳跑在 worker 容器內，**不依賴 API**：API 全部掛掉時，訂單照樣會被修正。
+
+**收斂時間**：最壞約 `10 秒（等待回呼的寬限）+ 5 秒（對帳間隔）+ 金流查詢時間` ≈ 15 秒，遠小於 600 秒的鎖位時間，所以座位不會在對帳前被釋放轉售。若 worker 也一起掛掉，收斂時間是「worker 重啟時間 + 上述 15 秒」；只要在鎖位到期前重啟，結果不變；超過鎖位時間才重啟，會走 `needs_refund` 路徑（座位可能已轉售，退款需人工處理，見已知限制）。
+
+**是否需要人工**：一般情況不需要。需要人工的只有兩種：金額不符（error），以及 `needs_refund = true` 的退款（本系統未實作退款 API，見假設 A14）。
+
+**實際演練**：`python3 scripts/drill_kill9.py`（對執行中的 Docker Compose）。
+
+- 演練 A：付款開始後立刻以 SIGKILL 殺掉**所有** API 副本並保持停機，讓成功回呼無法送達。
+- 演練 B：SIGKILL worker（outbox relay），在停機期間提交一筆座位變更，再重啟 worker。
+
+實測結果（2026-11-27，MacBook Air M 系列，Docker Desktop，API 2 副本）：
+
+| 演練 | 製造的故障 | 收斂時間 | 是否需要人工 | 結果 |
+| --- | --- | --- | --- | --- |
+| A | 付款開始後 0.3 秒 SIGKILL 所有 API 副本並保持停機；金流於約 4 秒扣款，回呼全部送不進來 | 付款開始後 **10.6 秒**訂單成為已付款（API 仍停機中） | 否 | 座位為已售、需退款筆數 0；鎖位尚餘 589 秒，遠在可能被轉售之前就已收斂；API 重啟後查詢訂單為 `paid` |
+| B | SIGKILL worker（outbox relay）並保持停機，期間提交 1 筆座位變更 | 重啟指令完成後 **1.6 秒**推出（含容器啟動 5.7 秒） | 否 | 停機期間該筆一直留在 outbox（延遲，未遺失），重啟後推出 |
+
+演練 A 的 10.6 秒符合預期：`PAYMENT_RECONCILE_AFTER_SECONDS`（10 秒）加上對帳間隔的等待。若要更快，可調低這兩個值，代價是對金流的查詢變多。
+
+<details><summary>原始輸出</summary>
+
+```text
+=== Drill A: SIGKILL every API replica while a charge is in flight ===
+[   0.2s] payment-mock: callback delay 4000 ms for this drill
+[   5.7s] order 3 (event 2, seat 3): payment pay_87e8abce756b450f80e2b8e976f2ff21 started
+[   6.0s] all API replicas killed with SIGKILL (and kept down)
+[   6.1s] provider charges at ~4s; its callbacks will fail
+[  16.3s] order 3 is PAID with the API still down (converged 10.6s after the charge started)
+[  16.4s] seat hold had 589s left: settled well before it could be resold
+[  30.0s] API back: GET /orders/3 -> 200 status=paid
+[  30.4s] seat 3 is sold; payments needing refund: 0
+RESULT A: converged in 10.6s, no manual step, API was down throughout.
+
+=== Drill B: SIGKILL the worker (outbox relay) around a seat change ===
+[  35.6s] worker killed with SIGKILL (and kept down)
+[  36.0s] order 4 committed; outbox rows waiting to be pushed: 1
+[  39.4s] 3s later, worker still down: 1 waiting (delayed, not lost)
+[  43.5s] worker restarted
+[  45.1s] outbox drained 1.6s after the restart command (5.7s incl. container start)
+[  45.2s] cleanup: cancelled order 4 -> 200
+RESULT B: every committed change was pushed after restart (1.6s).
+```
+
+</details>
 
 ### 2.3 鎖位逾時使用哪一個時鐘、如何不 sleep 測試
 
@@ -232,15 +300,69 @@ FOR UPDATE OF s SKIP LOCKED
 
 ### 4.1 從資料庫提交到訂閱者收到的完整路徑與順序保證
 
-TODO(P5)。
+| 步驟 | 位置 | 做什麼 |
+| --- | --- | --- |
+| 1 | `app/realtime/changes.py:34` | 業務交易內 `UPDATE events SET last_seq = last_seq + 1 … RETURNING last_seq`：取得**活動列鎖**並拿到本次的 `seq` |
+| 2 | `changes.py:42–60` | 同一交易寫入 `seat_events`（每座位一列，永久歷史）與 `outbox`（一則訊息） |
+| 3 | 業務交易 `COMMIT` | 座位變更、seq、outbox 一起生效或一起消失（transactional outbox） |
+| 4 | `app/realtime/relay.py:39` | worker 每 50ms（`RELAY_INTERVAL_MS`）執行；`pg_try_advisory_xact_lock` 保證同一時間只有一個 relay |
+| 5 | `relay.py:46` | `WHERE published_at IS NULL ORDER BY id LIMIT 500` |
+| 6 | `relay.py:57` | 以 pipeline 依序 `PUBLISH hctm:event:{id}`；失敗則回滾，整批下輪重送（`relay.py:63`） |
+| 7 | `relay.py:66` | Redis 接受後才 `UPDATE outbox SET published_at = now()` 並提交 |
+| 8 | `app/realtime/hub.py:161` | 每個 API 副本**只有一條** Redis 訂閱（`PSUBSCRIBE hctm:event:*`），由單一 task 依收到順序分派 |
+| 9 | `hub.py:71` `offer` | 放進該連線的有界佇列（不等待） |
+| 10 | `app/api/routers/realtime.py` `_send` | 每條連線一個 task 依佇列順序送出 WebSocket 文字框 |
+
+**順序由資料庫保證，不靠訊息系統**：
+- 同一活動的兩個交易都要更新同一列 `events`，後者必須等前者提交才拿得到鎖，所以 **seq 的大小順序 = 提交順序**。`last_seq` 在交易**最後**才更新，序列化的範圍只有提交前最後一小段。
+- outbox 的 `id` 在取得 seq 之後才配發，所以同一活動內 `id` 順序也等於 seq 順序。relay 依 `id` 發布、同時只有一個 relay，因此同一活動的訊息依 seq 進入 Redis。（不同活動之間可能交錯，這不影響任何客戶端。）
+- 之後每一段都是 FIFO：Redis Pub/Sub 對單一訂閱連線依發布順序送達；hub 單一 task 分派；佇列 FIFO；WebSocket 建立在 TCP 上。
+- **但以上只是「通常有序」的最佳化，正確性不依賴它**：每則訊息都帶 seq，客戶端只接受 `seq == 目前 + 1`、丟棄 `≤ 目前`、遇到跳號就補洞（Q4.2）。所以即使某段出現重送（relay 當機重發）或缺漏（斷線），畫面仍會回到正確狀態。
+
+**多副本仍成立**：所有副本訂閱同一個 Redis 頻道，收到同一串依 seq 排列的訊息；每個副本獨立轉送，彼此不需協調。客戶端連到哪一個副本、中途換副本（重連時 nginx 可能分到另一台），都以 `since_seq` 接續。
+
+驗證：
+- `test_committed_changes_are_published_in_seq_order`、`test_only_one_relay_publishes_at_a_time`（4 個 relay 同時跑，仍是 1–10 不重不亂）
+- `test_every_replica_delivers_every_change`（兩個真實 uvicorn 副本，兩邊都收到 1、2、3）
+- `test_one_redis_subscription_per_replica`（3 個客戶端，`PUBSUB NUMPAT = 1`）
+- `test_every_client_converges_to_the_database`：兩個副本、15 人併發搶 60 席並隨機取消，3 個觀看者（其一每 150ms 被斷線一次），結束時三者的座位狀態都與資料庫**完全相同**、seq 無缺號。一次實測：77 筆變更，被斷線的客戶端重連 35 次，仍套用全部 77 筆。
 
 ### 4.2 客戶端如何得知漏了事件、如何回到正確狀態
 
-TODO(P5)。
+協議（參考實作 `app/realtime/watch.py`，前端照同一份邏輯）：
+
+1. `GET /events/{id}/seats`：拿到座位快照與快照的 `seq`（`REPEATABLE READ` 下同一個快照讀出 seq 與座位，兩者對得上）。
+2. 連線 `/ws/events/{id}?token=…&since_seq=<快照 seq>`：伺服器先註冊連線、再讀目前 seq、送 `hello`，接著從 `seat_events` 補送快照之後的變更，然後才送即時訊息。先註冊再讀 seq，所以讀取之後提交的變更一定已在佇列中，不會落在兩者之間。
+3. 收到 `seats` 時（`SeatView.apply`）：
+   - `seq ≤ 目前`：重複（at-least-once），丟棄
+   - `seq == 目前 + 1`：套用
+   - `seq > 目前 + 1`：**漏了**，呼叫 `GET /events/{id}/seat-changes?since_seq=<目前>` 補齊後再套用
+4. **心跳**（每 5 秒，帶該副本已送出的最新 seq）：就算沒有新事件，客戶端也能發現自己落後（心跳的 seq 比自己大）。
+5. 收到 `resync_required`：重抓快照（第 1 步）。
+6. 斷線（4401 / 4404 以外）：以 `since_seq=<目前>` 重連，伺服器補送期間漏掉的變更。
+
+補送的訊息由 `seat_events` 重建（`app/realtime/replay.py`），與當初即時推送的內容逐位元組相同（`test_reconnect_with_since_seq_replays_what_was_missed`），客戶端只需一套處理邏輯。超過 1000 筆或 seq 不合理時，伺服器改送 `resync_required`，因為重抓快照比補 1000 筆便宜。
+
+驗證：`tests/test_ws_resume.py`（補送、補送後接即時不缺號、不合理的 seq、落後太多、HTTP 分頁補洞、跳號偵測、收斂測試）。
+
+**已知限制**：心跳的 seq 來自副本自己收到的最新訊息。若副本漏掉的恰好是「最後一則」且之後再無變更，心跳無法揭露；但副本只會在 Redis 連線中斷時漏訊息，而重連時已對所有客戶端送出 `resync_required`，所以這個情況已被涵蓋。
 
 ### 4.3 慢速客戶端緩衝已滿時的行為與最壞情況
 
-TODO(P5)。
+**行為**：每條連線的送出佇列上限為 `WS_SEND_QUEUE_SIZE`（256 則）。hub 放入佇列時從不等待（`hub.py:71`）；佇列滿時（`hub.py:77`）**清空該連線的積壓，只放一則 `resync_required`**，連線不中斷。
+
+| | 內容 |
+| --- | --- |
+| **捨棄了什麼** | 該慢速客戶端積壓的增量訊息 |
+| **換來什麼** | ① 每條連線的記憶體有上限（256 則 × 約 150 bytes），2000 個慢速客戶端也只約 75MB；② 一個慢客戶端不會拖慢 hub，因此**不影響同一副本上的其他客戶端**；③ 不必斷線重連，省去重新驗證與重建連線的成本 |
+| **替代方案** | 讓 hub 等待（一個慢客戶端拖住所有人）；無上限佇列（記憶體被耗盡，512MB 容器會被 OOM kill）；直接斷線（效果類似，但客戶端多一次重連與重新驗證） |
+
+**最壞情況：畫面錯多久、錯到什麼程度**：
+- **多久**：最多約「慢速客戶端讀完已送進 TCP 緩衝區的資料的時間 + 重抓快照的時間」。`resync_required` 一放進佇列就是下一則要送的訊息，不必等心跳。若連客戶端的網路都斷了，則在重連後以 `since_seq` 或快照修正。
+- **錯成什麼樣**：只會是「顯示的座位狀態比實際舊」，例如顯示可選、實際已被鎖住或售出（或反過來）。
+- **不影響正確性**：下單一律由資料庫在列鎖下判斷（Q1.1），畫面過期的使用者點下去只會收到 409 `SEAT_UNAVAILABLE`，**不會因此超賣**。
+
+驗證：`test_slow_consumer_gets_resync_instead_of_unbounded_backlog`（佇列上限 3、塞入 10 則：佇列不超過 3 則且含 `resync_required`）。
 
 ### 4.4 壓測情境 B 的實測結果
 
@@ -373,5 +495,11 @@ TODO(P6)。
 | 座位事件順序號 | 在交易**最後**更新 `events.last_seq` | 全域 sequence；不編號 | 同一活動的序號連續且依提交順序，客戶端可用缺號偵測漏事件；代價是同一活動的下單在提交前最後一小段序列化（壓測要觀察的瓶頸） | P5 推播測試 |
 | 冪等紀錄的寫入時機 | 處理前寫 in_progress（立即提交），完成紀錄與訂單同一交易 | 只在完成後寫 | 併發重送能立即看到「處理中」；當機時不會留下「有訂單但沒紀錄」 | `test_idempotency.py` |
 | 付款結果的真實來源 | 金流回呼（HMAC 簽章），條件式更新訂單 | API 同步等待金流結果 | 金流可延遲、重送、亂序；回呼冪等即可正確 | `test_payments.py` |
+
+| 推播傳遞 | Transactional outbox → 單一 relay → Redis Pub/Sub | API 提交後直接 PUBLISH；Redis Streams；PostgreSQL LISTEN/NOTIFY | 多一張表與 50ms 延遲，換得「提交了就一定會推、沒提交就不會推」；Pub/Sub 不保存訊息，遺漏由 `seat_events` 補送，所以不需要 Streams 的持久化 | `test_relay.py`、`test_crash_between_publish_and_mark_only_duplicates` |
+| 副本訂閱 Redis 的方式 | 每副本一條 `PSUBSCRIBE hctm:event:*` | 每個活動各自 SUBSCRIBE / UNSUBSCRIBE | 沒人看的活動訊息也會收到（一次字典查找後丟棄），換得沒有「訂閱尚未生效就漏訊息」的競態，連線數也固定 | `test_one_redis_subscription_per_replica` |
+| 慢速客戶端 | 有界佇列，滿了清空並送 `resync_required` | 等待；無上限佇列；直接斷線 | 慢客戶端要重抓快照，換得記憶體上限與其他客戶端不受影響（Q4.3） | `test_slow_consumer_gets_resync_instead_of_unbounded_backlog` |
+| WebSocket 認證 | `?token=` 查詢參數（也接受 `Authorization` 標頭），先 accept 再以 4401 / 4404 關閉 | 握手時回 HTTP 403；cookie | 瀏覽器無法在 WebSocket 帶標頭；先 accept 才能讓前端分辨原因。token 可能出現在 proxy 日誌，nginx 的日誌格式只記 `$uri`（不含查詢字串） | `test_missing_or_bad_token_is_closed_4401` |
+| 遺失回呼的補救 | 對帳 worker 查詢金流，與回呼共用冪等函式 | 只靠金流重試；人工對帳 | 每 5 秒一次輕量查詢，換得最危險時間窗（Q2.1 ④）約 15 秒內自動收斂 | `tests/test_reconcile.py`、演練 A |
 
 TODO：各階段新增決策時補列。

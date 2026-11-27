@@ -21,6 +21,7 @@ TODO：若之後使用其他工具（如 GitHub Copilot、ChatGPT），在此補
 | 4 | P3 / `backend/app/events/service.py` `list_events` | keyset 分頁把 cursor 內的時間字串直接以 `CAST(:after_v AS timestamptz)` 傳給 SQL | asyncpg 依 CAST 推斷參數型別為 timestamptz，要求傳入 Python `datetime`，收到字串就拋 `DataError`；結果只要翻到第二頁就回 500 | `test_paging_while_events_are_created_has_no_duplicates_or_gaps` 在取第二頁時失敗 | 解碼 cursor 時先 `datetime.fromisoformat()` 轉型，格式不符回 422 `INVALID_CURSOR`；移除 SQL 端的 CAST | 於提交前修正（同 Phase 3 events commit） |
 | 5 | P4 / `services/payment-mock/app.py` 付款頁 `GET /pay/{payment_id}` | 把網址中的 `payment_id` 直接以 f-string 放進回傳的 HTML | 反射型 XSS：`/pay/<script>…</script>` 會在瀏覽器執行任意腳本 | 自我審查「哪些輸出來自使用者輸入」時發現（尚未被測試覆蓋） | 以 `html.escape()` 處理所有放進 HTML 的值 | 於提交前修正（同 Phase 4 payment-mock commit） |
 | 6 | P4 / `backend/app/worker/main.py` | AI 以「搜尋字串後替換」的方式把鎖位逾時任務 `expire_holds` 加進 worker 的任務清單，但搜尋的原文已被格式化工具改成單行，替換**靜默未生效**；接著 lint 的自動修正把變成「未使用」的 import 刪掉 | 逾時任務從未註冊：所有測試都直接呼叫 `expire_holds()` 所以全數通過（273 passed），但實際部署時**未付款的座位永遠不會釋放** | 同步檔案前比對使用者端的差異時，發現 `worker/main.py` 不在變更清單中；再以三個獨立程序（API、worker、模擬金流）跑端對端流程確認 | 補上任務註冊；新增 `tests/test_worker.py` 檢查任務清單本身（之後漏註冊會直接失敗）；端對端流程確認訂單在鎖位 3 秒後由 worker 釋放。此後每次以腳本修改檔案都先 `assert` 錨點存在 | 於提交前修正（同 Phase 4 worker commit） |
+| 7 | P5 / `backend/tests/test_relay.py` | 驗證「多個 relay 同時執行不會重複發布」的測試：同一位買家連續下 10 筆單製造 10 則變更，再用 `while sum(results) < 10:` 反覆呼叫 relay 直到湊滿 10 則 | 每人每活動限購 4 張，第 5 筆起下單都失敗，只會有 4 則變更；`while` 迴圈永遠湊不滿 10，**測試卡住而不是失敗**，整個測試程序逾時 | 執行時整批測試超過 2 分鐘沒有結果；逐一單獨執行並加上逾時，定位到這個測試，印出每輪結果是 `[0, 4, 0, 0, 0 …]` | 改為直接呼叫 `record_seat_changes` 製造 10 則變更（不受限購影響）；等待迴圈一律改成有上限的 `for _ in range(N)`，讓錯誤以「失敗」呈現而不是「卡住」 | 於提交前修正（同 Phase 5 relay commit） |
 
 ### 預先列出的高風險觀察點
 
@@ -39,6 +40,7 @@ TODO：若之後使用其他工具（如 GitHub Copilot、ChatGPT），在此補
 
 - 「測試全過」不等於「系統會動」：測試直接呼叫函式時，函式**有沒有被接上**（路由、排程、設定）需要另外驗證。
 - 修改後一律以端對端流程（真實程序、真實 HTTP）走一次關鍵路徑。
+- 測試裡的等待迴圈一定要有上限：AI 依「預期結果」寫的 `while` 條件，在前提錯誤時會讓測試卡住，比失敗更難定位。
 
 ## 3. 心得
 

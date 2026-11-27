@@ -1,6 +1,6 @@
 # 高併發活動搶票與即時監控平台（wiwynn_HCTM）
 
-> 狀態：開發中（Phase 4 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
+> 狀態：開發中（Phase 5 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
 
 ## 專案介紹
 
@@ -122,7 +122,7 @@ curl -s http://localhost:8080/api/v1/auth/me -H "Authorization: Bearer $TOKEN"
 ## 座位匯入
 
 - 支援 CSV 與 JSON，欄位為 `zone_code,row_label,seat_number`；單檔上限 20MB、100,000 列。超過 20MB 或 CSV 超過 10 萬列時，上傳當下即拒絕（413／422）；JSON 的列數由背景 job 檢查。
-- 上傳後立即回 `202` 與 job，由背景 worker 匯入；以 `GET /api/v1/seat-imports/{id}` 查看進度。
+- 上傳後立即回 `202` 與 job，由背景 worker 匯入；以 `GET /api/v1/seat-imports/{id}` 查看進度，或在該活動的 WebSocket 即時收到 `import_progress`。
 - 模式：`all_or_nothing`（預設，任何一列錯誤就整批不匯入）、`skip_invalid`（匯入合格列並回報錯誤列）。
 - 錯誤報告附原始列號與原因：`GET /api/v1/seat-imports/{id}/errors`（分頁 JSON），或 `GET /api/v1/seat-imports/{id}/errors.csv` 下載完整 CSV（可直接用 Excel 開啟）。
 - 同一活動再次上傳內容相同的檔案，回 `200` 與原本的 job，不會重複匯入。
@@ -136,6 +136,36 @@ curl -s http://localhost:8080/api/v1/auth/me -H "Authorization: Bearer $TOKEN"
 4. 服務費為票價總和 5%，四捨五入至整數元。
 
 如何保證座位不會賣兩次、限購不會被繞過、重試不會重複下單，見 [`DESIGN.md`](DESIGN.md) Q1–Q3；拿掉保護後測試會失敗的演練見 [`docs/drills/`](docs/drills/README.md)。
+
+## 即時座位推播
+
+座位每一次被鎖定、售出、釋放，都會即時推給所有正在觀看該活動的人（含 Viewer），匯入座位的進度也走同一條通道。
+
+- 端點：`ws://localhost:8080/ws/events/{id}?token=<access_token>&since_seq=<seq>`
+- 建議流程：先 `GET /api/v1/events/{id}/seats` 取得快照與 `seq`，再帶 `since_seq=<該 seq>` 連線；之後依 `seq` 套用變更，重複的丟棄、跳號的以 `GET /api/v1/events/{id}/seat-changes?since_seq=` 補齊。
+- 訊息種類：`hello`、`seats`、`heartbeat`（每 5 秒，附最新 seq）、`import_progress`、`resync_required`（請重抓快照）。
+- 關閉代碼：`4401` 未登入、token 無效或中途被登出／停權；`4404` 活動不存在或無權觀看；`1001` 伺服器關機，請重連。
+
+在終端機直接觀看某個活動的推播（Ctrl+C 結束）：
+
+```bash
+docker compose exec api python -m app.realtime.watch --event 1 --email viewer@hctm.local --password 'Viewer#2026'
+```
+
+完整協議、順序保證、慢速客戶端的處理見 [`DESIGN.md`](DESIGN.md) Q4。
+
+## 故障演練（kill -9）
+
+對執行中的 Docker Compose 以 SIGKILL 製造兩種部分失敗，並量測系統自行收斂的時間（需先有一個開賣中、尚有空位的活動）：
+
+```bash
+python3 scripts/drill_kill9.py
+```
+
+- 演練 A：付款進行中殺掉所有 API 副本，成功回呼送不進來；由 worker 的對帳任務向金流查詢後補上「已付款」。
+- 演練 B：殺掉 worker（outbox relay），停機期間的座位變更在重啟後補推。
+
+說明與結果見 [`DESIGN.md`](DESIGN.md) Q2。
 
 ## 執行測試
 
@@ -164,6 +194,7 @@ make test          # 等同 ./scripts/test.sh
 | [`docs/API_CONVENTIONS.md`](docs/API_CONVENTIONS.md) | API 設計公約與端點清單 |
 | [`docs/architecture.md`](docs/architecture.md) | 系統架構圖、元件與資料流 |
 | [`docs/drills/`](docs/drills/README.md) | 拿掉保護機制的演練 patch 與失敗輸出（Q1.3） |
+| [`scripts/drill_kill9.py`](scripts/drill_kill9.py) | kill -9 故障演練（Q2.2） |
 | [`.env.example`](.env.example) | 所有可調整參數與說明 |
 | [`docs/adr/`](docs/adr/) | 架構決策紀錄 |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | commit 與分支規範 |
