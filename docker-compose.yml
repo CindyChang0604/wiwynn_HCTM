@@ -102,7 +102,8 @@ services:
       - path: .env
         required: false
     environment:
-      PAYMENT_CALLBACK_URL: http://proxy/api/v1/payments/callback
+      # Must equal the API's secret; both default to the same value.
+      PAYMENT_CALLBACK_SECRET: ${PAYMENT_CALLBACK_SECRET:-change-me-too}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/healthz', timeout=2)"]
       interval: 3s
