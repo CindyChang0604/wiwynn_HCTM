@@ -58,14 +58,13 @@ class AppError(Exception):
         self.headers = headers
 
 
-def problem_response(
+def problem_body(
     status: int,
     code: str,
     title: str,
     detail: str | None = None,
     errors: list[dict[str, Any]] | None = None,
-    headers: dict[str, str] | None = None,
-) -> JSONResponse:
+) -> dict[str, Any]:
     body: dict[str, Any] = {
         "type": ERROR_TYPE_BASE + code.lower().replace("_", "-"),
         "title": title,
@@ -76,6 +75,18 @@ def problem_response(
     }
     if errors:
         body["errors"] = errors
+    return body
+
+
+def problem_response(
+    status: int,
+    code: str,
+    title: str,
+    detail: str | None = None,
+    errors: list[dict[str, Any]] | None = None,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    body = problem_body(status, code, title, detail, errors)
     return JSONResponse(body, status_code=status, headers=headers, media_type=PROBLEM_JSON)
 
 
