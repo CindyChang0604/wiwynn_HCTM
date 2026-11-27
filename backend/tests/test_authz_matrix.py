@@ -31,6 +31,14 @@ IDENTITIES = ("anon", "admin", "owner", "other", "viewer")
 ALL = frozenset(IDENTITIES)
 AUTHED = ALL - {"anon"}
 ADMIN = frozenset({"admin"})
+CREATORS = frozenset({"admin", "owner", "other"})  # roles admin + user
+OWNER_OR_ADMIN = frozenset({"admin", "owner"})
+
+EVENT_BODY = {
+    "title": "t", "category": "c", "venue": "v",
+    "sale_start_at": "2027-01-01T00:00:00Z", "sale_end_at": "2027-01-02T00:00:00Z",
+    "zones": [{"zone_code": "A", "price": 100}],
+}  # fmt: skip
 
 # Routes anyone may call without a token; excluded from the dependency check.
 PUBLIC = {
@@ -76,6 +84,48 @@ MATRIX: dict[tuple[str, str], Rule] = {
         ADMIN,
         lambda ctx: (f"/api/v1/admin/users/{ctx['spare_id']}", {"json": {"role": "viewer"}}),
     ),
+    # ---- events: "owner" created both events; "draft" is invisible to others
+    ("GET", "/api/v1/events"): Rule(AUTHED, lambda ctx: ("/api/v1/events", {})),
+    ("POST", "/api/v1/events"): Rule(
+        CREATORS, lambda ctx: ("/api/v1/events", {"json": EVENT_BODY})
+    ),
+    ("GET", "/api/v1/events/{event_id}"): Rule(
+        AUTHED, lambda ctx: (f"/api/v1/events/{ctx['published']}", {})
+    ),
+    ("PATCH", "/api/v1/events/{event_id}"): Rule(
+        OWNER_OR_ADMIN,
+        lambda ctx: (
+            f"/api/v1/events/{ctx['published']}",
+            {"json": {"title": "x"}, "headers": {"If-Match": '"2"'}},
+        ),
+    ),
+    ("DELETE", "/api/v1/events/{event_id}"): Rule(
+        OWNER_OR_ADMIN,
+        lambda ctx: (f"/api/v1/events/{ctx['draft']}", {"headers": {"If-Match": '"1"'}}),
+    ),
+    ("POST", "/api/v1/events/{event_id}/publish"): Rule(
+        OWNER_OR_ADMIN, lambda ctx: (f"/api/v1/events/{ctx['draft']}/publish", {})
+    ),
+    ("GET", "/api/v1/events/{event_id}/seats"): Rule(
+        AUTHED, lambda ctx: (f"/api/v1/events/{ctx['published']}/seats", {})
+    ),
+    # ---- seat imports: readable only by the event owner or an admin
+    ("POST", "/api/v1/events/{event_id}/seat-imports"): Rule(
+        OWNER_OR_ADMIN,
+        lambda ctx: (
+            f"/api/v1/events/{ctx['draft']}/seat-imports",
+            {"files": {"file": ("s.csv", b"zone_code,row_label,seat_number\nA,9,9\n")}},
+        ),
+    ),
+    ("GET", "/api/v1/seat-imports/{job_id}"): Rule(
+        OWNER_OR_ADMIN, lambda ctx: (f"/api/v1/seat-imports/{ctx['job']}", {})
+    ),
+    ("GET", "/api/v1/seat-imports/{job_id}/errors"): Rule(
+        OWNER_OR_ADMIN, lambda ctx: (f"/api/v1/seat-imports/{ctx['job']}/errors", {})
+    ),
+    ("GET", "/api/v1/seat-imports/{job_id}/errors.csv"): Rule(
+        OWNER_OR_ADMIN, lambda ctx: (f"/api/v1/seat-imports/{ctx['job']}/errors.csv", {})
+    ),
 }
 
 
@@ -108,17 +158,42 @@ def test_every_protected_route_depends_on_authentication():
     assert not unprotected, f"Protected routes without get_current_user: {unprotected}"
 
 
+async def _event(db, owner_id: int, status: str) -> int:
+    eid = await db.fetchval(
+        """INSERT INTO events (owner_id, title, category, venue, sale_start_at, sale_end_at,
+                               status, version)
+           VALUES ($1, 't', 'c', 'v', now(), now() + interval '1 day', $2, $3) RETURNING id""",
+        owner_id, status, 2 if status == "published" else 1,
+    )  # fmt: skip
+    zid = await db.fetchval(
+        "INSERT INTO zones (event_id, zone_code, price) VALUES ($1, 'A', 100) RETURNING id", eid
+    )
+    await db.execute(
+        "INSERT INTO seats (event_id, zone_id, zone_code, row_label, seat_number) VALUES ($1, $2, 'A', '1', 1)",
+        eid, zid,
+    )  # fmt: skip
+    return eid
+
+
 @pytest.fixture
-async def ctx(make_user, login):
+async def ctx(db, make_user, login):
     await make_user("admin@x.com", role="admin")
-    await make_user("owner@x.com")
+    owner_id = await make_user("owner@x.com")
     await make_user("other@x.com")
     await make_user("viewer@x.com", role="viewer")
     spare_id = await make_user("spare@x.com")
     headers = {"anon": {}}
     for ident in ("admin", "owner", "other", "viewer"):
         headers[ident] = await login(f"{ident}@x.com")
-    return {"headers": headers, "spare_id": spare_id}
+    draft = await _event(db, owner_id, "draft")
+    published = await _event(db, owner_id, "published")
+    job = await db.fetchval(
+        """INSERT INTO import_jobs (event_id, created_by, file_sha256, file_format, status)
+           VALUES ($1, $2, 'sha', 'csv', 'failed') RETURNING id""",
+        draft, owner_id,
+    )  # fmt: skip
+    return {"headers": headers, "spare_id": spare_id, "draft": draft, "published": published,
+            "job": job}  # fmt: skip
 
 
 @pytest.mark.parametrize("identity", IDENTITIES)
