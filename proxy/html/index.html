@@ -2,18 +2,18 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HCTM 搶票平台</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 64px auto; padding: 0 16px; line-height: 1.6; }
-    code { background: #f2f2f2; padding: 2px 6px; border-radius: 4px; }
-  </style>
+  <link rel="stylesheet" href="/css/app.css">
+  <script type="module" src="/js/app.js"></script>
 </head>
 <body>
-  <h1>HCTM 搶票平台</h1>
-  <p>服務已啟動。前端介面將於 Phase 8 完成。</p>
-  <ul>
-    <li>API 文件：<a href="/api/v1/docs"><code>/api/v1/docs</code></a>（ReDoc：<a href="/api/v1/redoc"><code>/api/v1/redoc</code></a>）</li>
-    <li>健康檢查：<a href="/readyz"><code>/readyz</code></a></li>
-  </ul>
+  <header class="topbar">
+    <a class="brand" href="#/events">HCTM 搶票平台</a>
+    <nav id="nav" aria-label="主選單"></nav>
+    <span id="whoami"></span>
+  </header>
+  <main id="app" tabindex="-1"><p class="muted">載入中…</p></main>
+  <noscript>此頁面需要 JavaScript。API 文件：<a href="/api/v1/docs">/api/v1/docs</a></noscript>
 </body>
 </html>

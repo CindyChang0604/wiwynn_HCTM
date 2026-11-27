@@ -1,0 +1,100 @@
+// Hash router, role-aware navigation and session handling.
+// Hiding buttons by role is only a convenience: the API enforces every rule.
+
+import { auth, onUnauthorized, post } from "./api.js";
+import { clear, h, toast } from "./ui.js";
+
+const routes = [
+  ["/login", () => import("./pages/auth.js"), "login"],
+  ["/register", () => import("./pages/auth.js"), "register"],
+  ["/events", () => import("./pages/events.js"), "list"],
+  ["/events/:id", () => import("./pages/event.js"), "detail"],
+  ["/orders", () => import("./pages/orders.js"), "list"],
+  ["/orders/:id", () => import("./pages/orders.js"), "detail"],
+  ["/manage", () => import("./pages/manage.js"), "list"],
+  ["/manage/new", () => import("./pages/manage.js"), "form"],
+  ["/manage/:id", () => import("./pages/manage.js"), "edit"],
+  ["/admin/monitor", () => import("./pages/admin_monitor.js"), "monitor"],
+  ["/admin/users", () => import("./pages/admin.js"), "users"],
+  ["/admin/logs", () => import("./pages/admin.js"), "logs"],
+  ["/admin/orders", () => import("./pages/admin.js"), "orders"],
+];
+const PUBLIC = new Set(["/login", "/register"]);
+
+function match(path) {
+  for (const [pattern, load, view] of routes) {
+    const names = [];
+    const re = new RegExp("^" + pattern.replace(/:(\w+)/g, (_, n) => (names.push(n), "([^/]+)")) + "$");
+    const m = re.exec(path);
+    if (m) return { pattern, load, view, params: Object.fromEntries(names.map((n, i) => [n, m[i + 1]])) };
+  }
+  return null;
+}
+
+export const role = () => auth.user?.role || null;
+export const canBuy = () => ["admin", "user"].includes(role());
+export const isAdmin = () => role() === "admin";
+
+function renderNav() {
+  const r = role();
+  const link = (href, text) => {
+    const active = location.hash.startsWith(href) ? "active" : null;
+    return h("a", { href, class: active }, text);
+  };
+  const items = [];
+  if (r) items.push(link("#/events", "活動"));
+  if (r === "user" || r === "admin") items.push(link("#/orders", "我的訂單"));
+  if (r === "user") items.push(link("#/manage", "我的活動"));
+  if (r === "admin") items.push(link("#/manage", "活動管理"), link("#/admin/monitor", "監控"),
+    link("#/admin/users", "使用者"), link("#/admin/orders", "訂單"), link("#/admin/logs", "日誌"));
+  clear(document.getElementById("nav"), items);
+  const who = document.getElementById("whoami");
+  if (auth.user) {
+    clear(who, h("span", { class: "muted" }, `${auth.user.email}（${roleName(r)}）`), " ",
+      h("button", { class: "link", onclick: logout }, "登出"));
+  } else {
+    clear(who, h("a", { href: "#/login" }, "登入"), " ", h("a", { href: "#/register" }, "註冊"));
+  }
+}
+
+export const roleName = (r) => ({ admin: "管理者", user: "使用者", viewer: "檢視者" })[r] || r;
+
+async function logout() {
+  try { await post("/api/v1/auth/logout"); } catch { /* already invalid */ }
+  auth.clear();
+  location.hash = "#/login";
+}
+
+let cleanup = null;
+let seq = 0;
+
+async function route() {
+  // "#/admin/logs?request_id=…": the query part is the page's, not the route's.
+  const path = (location.hash || "#/events").slice(1).split("?")[0] || "/events";
+  renderNav();
+  const found = match(path);
+  const root = document.getElementById("app");
+  if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
+  if (!found) { clear(root, h("h2", {}, "找不到頁面"), h("a", { href: "#/events" }, "回活動列表")); return; }
+  if (!auth.token && !PUBLIC.has(found.pattern)) { location.hash = "#/login"; return; }
+  const mine = ++seq;
+  clear(root, h("p", { class: "muted" }, "載入中…"));
+  try {
+    const mod = await found.load();
+    if (mine !== seq) return; // the user navigated again meanwhile
+    cleanup = (await mod.render(root, found.params, found.view)) || null;
+  } catch (e) {
+    if (mine !== seq) return;
+    clear(root, h("div", { class: "error-box" }, `頁面載入失敗：${e.message || e}`));
+  }
+}
+
+onUnauthorized(() => {
+  auth.clear();
+  toast("登入已失效，請重新登入（可能已登出、被停用或角色已變更）", "warn", 6000);
+  location.hash = "#/login";
+});
+
+window.addEventListener("hashchange", route);
+window.addEventListener("DOMContentLoaded", route);
+export { route, renderNav };
