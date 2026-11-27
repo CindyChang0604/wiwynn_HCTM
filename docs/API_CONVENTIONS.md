@@ -95,7 +95,12 @@
 ## 8. 追蹤
 
 - 每個請求都有 `X-Request-ID`：Nginx 若未收到則產生，API 沿用並回傳於回應標頭與錯誤內容。
-- API 呼叫 `payment-mock`、背景工作處理此請求衍生的工作時，沿用同一個 request_id。
+- API 呼叫 `payment-mock`、背景工作處理此請求衍生的工作時，沿用同一個 request_id：
+  - 座位匯入 job 記住上傳請求的 id（`import_jobs.request_id`），worker 執行時沿用。
+  - 逾時釋放沿用下單請求的 id，付款對帳沿用發起付款請求的 id，並以 `X-Request-ID` 帶給金流。
+  - 模擬金流的回呼帶回同一個 id。
+  - 其他週期任務每一輪各有一個 `<任務名>-xxxxxxxx` 的 id。
+- API、worker、payment-mock 的日誌都批次寫入 `access_logs`，以 `GET /api/v1/admin/logs?request_id=` 依時間順序查出一個請求的完整經過。proxy（nginx）的存取日誌含同一個 id，輸出在 `docker compose logs proxy`。
 
 ## 9. 端點清單（初版，實作時以 OpenAPI 為準）
 
@@ -111,7 +116,8 @@
 | PATCH | `/api/v1/events/{id}` | 修改活動（需 If-Match） | 建立者、Admin |
 | DELETE | `/api/v1/events/{id}` | 刪除活動（有訂單則 409） | 建立者、Admin |
 | POST | `/api/v1/events/{id}/publish` | 發布活動 | 建立者、Admin |
-| GET | `/api/v1/events/{id}/seats` | 座位快照（含目前 `seq`，可帶 `since_seq` 補漏） | 已登入 |
+| GET | `/api/v1/events/{id}/seats` | 座位快照（含目前 `seq`） | 已登入 |
+| GET | `/api/v1/events/{id}/seat-changes?since_seq=` | 某 seq 之後的座位變更（補洞，可分頁） | 已登入 |
 | POST | `/api/v1/events/{id}/seat-imports` | 上傳 CSV/JSON，`mode=all_or_nothing|skip_invalid`；新 job 202、同檔 200 | 建立者、Admin |
 | GET | `/api/v1/seat-imports/{job_id}` | job 狀態與進度 | 建立者、Admin |
 | GET | `/api/v1/seat-imports/{job_id}/errors` | 錯誤報告（原始列號與原因，分頁） | 建立者、Admin |
@@ -125,12 +131,12 @@
 | GET | `/api/v1/events/{id}/reports/sales.xlsx?tz=Asia/Taipei` | 銷售 Excel 報表 | Admin、建立者、Viewer |
 | GET | `/api/v1/admin/users` | 使用者列表 | Admin |
 | PATCH | `/api/v1/admin/users/{id}` | 修改角色、啟用狀態 | Admin |
-| GET | `/api/v1/admin/logs?request_id=` | 依 request_id 查跨服務日誌 | Admin |
-| GET | `/api/v1/admin/metrics` | 每秒系統指標（時間區間） | Admin |
-| GET | `/api/v1/admin/alerts` | 告警列表 | Admin |
+| GET | `/api/v1/admin/logs?request_id=` | 依 request_id 依時間查跨服務日誌；不帶則為最新日誌（可篩 service、level） | Admin |
+| GET | `/api/v1/admin/metrics?seconds=60` | 每秒全系統指標、10 秒摘要、各程序存活與時鐘偏差 | Admin |
+| GET | `/api/v1/admin/alerts?state=open` | 告警列表（open / resolved / all） | Admin |
 | POST | `/api/v1/admin/alerts/{id}/ack` | 確認告警 | Admin |
-| WS | `/ws/events/{id}` | 座位狀態與匯入進度即時推送 | 已登入 |
-| WS | `/ws/admin` | 即時指標與告警 | Admin |
+| WS | `/ws/events/{id}?token=&since_seq=` | 座位狀態與匯入進度即時推送 | 已登入 |
+| WS | `/ws/admin/monitor?token=` | 每秒指標與即時告警 | Admin |
 | GET | `/healthz`、`/readyz` | 存活 / 就緒檢查 | 公開 |
 
 ## 10. 付款流程

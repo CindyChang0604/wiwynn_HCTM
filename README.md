@@ -1,6 +1,6 @@
 # 高併發活動搶票與即時監控平台（wiwynn_HCTM）
 
-> 狀態：開發中（Phase 5 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
+> 狀態：開發中（Phase 6 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
 
 ## 專案介紹
 
@@ -154,6 +154,21 @@ docker compose exec api python -m app.realtime.watch --event 1 --email viewer@hc
 
 完整協議、順序保證、慢速客戶端的處理見 [`DESIGN.md`](DESIGN.md) Q4。
 
+## 即時監控與告警
+
+- `GET /api/v1/admin/metrics?seconds=60`（Admin）：所有 API 副本合計的每秒 RPS、錯誤率、p50 / p95 / p99、即時連線數與業務計數，附 10 秒摘要與各程序的存活、時鐘偏差。尚未收齊所有副本資料的秒標示 `partial`。
+- `WS /ws/admin/monitor?token=`（Admin）：連上先收到 60 秒資料與進行中的告警，之後每秒推送最新指標，告警觸發或解除時立即推送。
+- `GET /api/v1/admin/alerts`、`POST /api/v1/admin/alerts/{id}/ack`：告警列表與確認。規則包括 5xx 率、p99、下單量驟降、付款失敗率、付款卡住、outbox 積壓、逾時未釋放、程序停止回報、時鐘偏差、日誌丟棄；門檻見 `.env.example` 的 `ALERT_*`。
+- `GET /api/v1/admin/logs?request_id=<id>`（Admin）：一個請求在 API、worker、模擬金流留下的所有日誌，依時間排序。每個回應的 `X-Request-ID` 標頭就是它的 id。
+
+存取日誌、應用程式日誌與每秒指標都以批次寫入資料庫（`access_logs`、`metrics_per_second`）。指標怎麼算、為什麼不平均 p99、副本時鐘不準時會怎樣，見 [`DESIGN.md`](DESIGN.md) Q6。
+
+注入告警的演練（模擬「全是 200，但使用者付了款拿不到結果」）：
+
+```bash
+python3 scripts/drill_alert.py
+```
+
 ## 故障演練（kill -9）
 
 對執行中的 Docker Compose 以 SIGKILL 製造兩種部分失敗，並量測系統自行收斂的時間（需先有一個開賣中、尚有空位的活動）：
@@ -195,6 +210,7 @@ make test          # 等同 ./scripts/test.sh
 | [`docs/architecture.md`](docs/architecture.md) | 系統架構圖、元件與資料流 |
 | [`docs/drills/`](docs/drills/README.md) | 拿掉保護機制的演練 patch 與失敗輸出（Q1.3） |
 | [`scripts/drill_kill9.py`](scripts/drill_kill9.py) | kill -9 故障演練（Q2.2） |
+| [`scripts/drill_alert.py`](scripts/drill_alert.py) | 告警注入演練（Q6.2） |
 | [`.env.example`](.env.example) | 所有可調整參數與說明 |
 | [`docs/adr/`](docs/adr/) | 架構決策紀錄 |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | commit 與分支規範 |

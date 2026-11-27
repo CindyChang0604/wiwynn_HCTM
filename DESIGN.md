@@ -450,19 +450,82 @@ FAILED tests/test_authz_matrix.py::test_access[GET-/api/v1/admin/users-viewer]
 
 ### 6.1 各指標的資料來源、時間窗口、儲存方式
 
-TODO(P6)。
+| 指標 | 資料來源（量測層） | 時間窗口 | 儲存 | 全系統怎麼算 |
+| --- | --- | --- | --- | --- |
+| RPS | 每個 API 副本的請求 middleware（`app/core/middleware.py` → `app/monitoring/metrics.py` `observe_request`），以**請求結束時**的牆鐘整秒分桶；`/healthz`、`/readyz`、指標 API 本身不計 | 1 秒 | `metrics_per_second`，主鍵 `(ts, instance_id)`，每副本每秒一列 | 同一秒各副本的 `requests` **加總** |
+| 錯誤率 | 同上，分別計數 4xx、5xx | 1 秒；摘要取最近 10 個完整秒 | 存**分子與分母**（`errors_4xx`、`errors_5xx`、`requests`），不存比率 | 先各自加總再相除；不平均各副本的比率 |
+| p50 / p95 / p99 | 同上，延遲寫入**固定邊界的直方圖**（`app/monitoring/histogram.py`，1ms–10s 共 23 桶） | 1 秒；摘要合併 10 秒的直方圖 | `latency_hist`（jsonb，只存非零桶） | **合併直方圖後**再算分位數，桶內線性內插，誤差不超過該桶寬度。不平均各副本的 p99（`test_merged_p99_is_not_the_average_of_replica_p99s`：平均法會高估約 50 倍） |
+| 即時連線數 | 每個副本 WebSocket hub 的 gauge（`Hub.connection_count`），每秒寫入時取樣 | 瞬時值 | `ws_connections` | 同一秒各副本加總 |
+| 業務指標 | 程式內計數：`orders_created`、`tickets_held`、`error:<code>`（如 `error:SEAT_UNAVAILABLE` 即座位衝突）、`payment_<結果>`、`holds_expired`、`reconcile_<結果>`、`outbox_published`、`logs_dropped` | 1 秒 | `counters`（jsonb） | 各副本加總 |
+| 程序存活與時鐘 | 每個程序（API 與 worker）**沒有流量的秒也寫一列**；`db_received_at` 由資料庫 `now()` 填入 | — | `service`、`db_received_at` | `instances`：最後回報時間、時鐘偏差（見 6.3） |
+
+**寫入方式（F4-02）**：
+- 每秒指標：每個程序每秒一次多列 `INSERT`。
+- 存取日誌與應用程式日誌：放進記憶體佇列，每 500ms 或累積 1000 筆，以 `COPY` 一次寫入（`app/monitoring/batch.py`）。請求處理只做 `deque.append`，從不等資料庫。佇列上限 5 萬筆，滿了丟棄新的一筆並計入 `logs_dropped`，也會觸發告警。寧可丟日誌也不阻塞請求或耗盡記憶體，因為日誌是診斷資料，不是業務資料。
+- **座位狀態變化事件（`seat_events`）刻意不走批次佇列**：它與座位變更在同一個交易內以一條多列 `INSERT` 寫入（`app/realtime/changes.py`）。原因是它是推播補洞（Q4.2）的來源，必須保證「座位變了就一定有事件」。若改成跨交易批次寫入，API 在佇列寫出前當機就會永久遺失事件，客戶端也補不回來。代價是每筆下單交易多一次寫入，壓測時一併量測（LOADTEST.md）。
+
+**資料流**：程序內計數 → 每秒寫入 → `GET /api/v1/admin/metrics` 或 `WS /ws/admin/monitor`（每個副本每秒只查一次，推給該副本所有 Admin 連線）。
 
 ### 6.2 「圖表都正常但使用者正在受害」的情境
 
-TODO(P6)。
+以下情境中 HTTP 回應全是 2xx，5xx 率與 p99 都正常，但使用者已經受害。告警規則（`app/monitoring/alerts.py`）因此直接看資料庫裡的業務狀態，而不只看 HTTP 數字：
+
+| 情境 | 使用者遭遇 | 偵測規則 |
+| --- | --- | --- |
+| **金流收款後遲遲不給結果**（回呼遺失、金流延遲，對帳也問不到結果） | 已付款，訂單一直待付款 | `payments_stuck`：付款 pending 超過 60 秒（critical） |
+| 逾時 worker 停擺 | 座位看起來被占用，其實沒人在付款，別人買不到 | `holds_not_released`：鎖位過期 10 秒仍未釋放（critical） |
+| outbox relay 停擺或 Redis 有問題 | 座位圖停在舊狀態，點了才發現已售出 | `outbox_backlog`：未推送 > 100 筆或最舊 > 5 秒 |
+| 每筆下單都得到「正確的」409 / 422（例如配位邏輯出錯） | 一直買不到 | `order_rate_drop`：下單速度不到前 5 分鐘平均的 20%，但流量還在 |
+| worker 掛掉 | 以上全部 | `instance_silent`：由 **API 副本**評估，所以 worker 自己掛了也會發出 |
+
+**注入演練**（`python3 scripts/drill_alert.py`，2026-11-27，Docker Desktop）：把模擬金流的處理時間調成 10 分鐘，然後下單、付款。
+
+```text
+[   7.6s] order 5: payment started -> 200; the buyer saw only successes
+[  68.8s] ALERT critical: 1 payment(s) pending for over 60s: buyers paid and are waiting, and reconciliation could not settle them
+[  68.8s] meanwhile the charts: 5xx rate 0.0%, p99 145.5 ms
+RESULT: alert 61.1s after the payment started (threshold ALERT_PAYMENT_STUCK_SECONDS=60 + evaluation every 2 s).
+```
+
+買家看到的每個回應都成功，5xx 率 0.0%、p99 145.5ms。告警在付款開始後 **61.1 秒**送達 Admin，等於門檻 60 秒加上一次評估間隔。自動化測試 `test_payments_stuck_fires_although_nothing_returned_an_error` 驗證同一情境，並確認 5xx 告警**沒有**觸發。
 
 ### 6.3 多副本寫入每秒指標的去重與遺失；副本時鐘慢 20 秒的現象
 
-TODO(P6)。
+**不重複**：
+- 主鍵 `(ts, instance_id)` 加 `ON CONFLICT DO NOTHING`。若寫入其實已提交、只是回應遺失，同一批重送時不會讓數字加兩次（`test_retrying_a_flush_never_counts_twice`）。
+- 用 `DO NOTHING` 而不是累加是安全的：一秒結束後才會寫出，之後不會再有資料落進那一秒，所以重送的內容必定與已存的相同。
+- 不同副本的 `instance_id` 是容器主機名稱，彼此不會互相覆蓋。這也是每個容器只跑一個 uvicorn 程序的原因（取捨表）。
+
+**不默默遺失**：
+- 寫入失敗時，那幾秒留在記憶體，下一秒重試（`test_a_failed_flush_is_retried_not_lost`）。最多保留 600 秒，超過則丟最舊的並計入 `metrics_rows_dropped`（`test_a_long_outage_drops_the_oldest_seconds_and_counts_them`）。
+- **仍會遺失的部分**：程序被 `kill -9` 時，尚未寫出的最近 1–2 秒。這部分無法避免，除非每個請求都同步寫資料庫。
+- **看得出遺失**：每個程序沒有流量的秒也寫一列 0，所以「這一秒沒有資料」與「這一秒沒有流量」分得開。前者會讓該秒標成 `partial`，持續 5 秒則觸發 `instance_silent`。
+
+**副本時鐘慢 20 秒**（`test_a_replica_20_seconds_slow_backfills_the_past` 完整重現）：
+1. 慢的副本把「現在」的請求記在 20 秒前的那一秒，圖表上**過去的點被回填**：20 秒前的數字事後變大。
+2. 「現在」那一秒只有其他副本的流量，**最新幾秒看起來偏低**，像是流量下跌。
+3. 對策一：慢副本最新的一列落在 20 秒前，所以之後 20 秒都被標成 `partial`，前端畫淡顯示，不會被讀成真的下跌。
+4. 對策二：時鐘偏差以 `min(db_received_at − (ts + 1 秒))` 估計。取最小值可扣掉寫入延遲，因為一列不可能在那一秒結束前送達。超過 5 秒即觸發 `clock_skew` 告警，標示是哪個副本。
+
+**為什麼不自動校正 ts**：可以用估計的偏差把該副本的資料平移回來，但估計值本身有約 1 秒的誤差。直接平移會讓圖表「看起來正常」，反而掩蓋了時鐘錯誤這個需要修的問題。所以選擇標示加告警，讓人去修 NTP。
 
 ### 6.4 兩個來源的數字不一致時相信哪一個
 
-TODO(P6)。
+依「這個數字要回答什麼問題」決定，而不是固定相信某一邊：
+
+| 問題 | 相信 | 理由 |
+| --- | --- | --- |
+| 賣了幾張、收了多少錢、某座位是誰的 | **資料庫的業務表**（`orders`、`order_items`、`payments`、`seats`） | 唯一真實來源（A1），正確性在交易內保證。`counters` 裡的 `orders_created` 是程序內計數：程序當機會少算最後 1–2 秒，回滾的交易也可能已計數，只適合看趨勢 |
+| 使用者實際體驗到的成功率與延遲 | **壓測工具（客戶端）** | 伺服器量不到沒進到 API 的失敗：nginx 的 502、連線逾時、TCP 被拒、排隊等待連線的時間 |
+| 問題出在哪一層、哪個副本 | **伺服器端每秒指標** | 能分副本、分秒，並與日誌用 request_id 對照 |
+
+**預期的差異**（壓測時用來判斷「差異可解釋」）：
+- 客戶端的 RPS 依送出時間計，伺服器依完成時間計，尖峰會錯開約一個延遲。
+- 伺服器不計健康檢查。
+- 客戶端的延遲包含網路與 nginx，所以通常比伺服器高。
+- 伺服器的 5xx 若少於客戶端看到的錯誤，差額就是 API 之前就失敗的請求，應去看 nginx 日誌。
+
+壓測後的一致性檢查一律以資料庫為準（Q1：一座位至多一筆有效訂單、座位與訂單狀態一致）。實測對照見 LOADTEST.md（P9）。
 
 ## 7. 替代方案與取捨總表
 
@@ -501,5 +564,13 @@ TODO(P6)。
 | 慢速客戶端 | 有界佇列，滿了清空並送 `resync_required` | 等待；無上限佇列；直接斷線 | 慢客戶端要重抓快照，換得記憶體上限與其他客戶端不受影響（Q4.3） | `test_slow_consumer_gets_resync_instead_of_unbounded_backlog` |
 | WebSocket 認證 | `?token=` 查詢參數（也接受 `Authorization` 標頭），先 accept 再以 4401 / 4404 關閉 | 握手時回 HTTP 403；cookie | 瀏覽器無法在 WebSocket 帶標頭；先 accept 才能讓前端分辨原因。token 可能出現在 proxy 日誌，nginx 的日誌格式只記 `$uri`（不含查詢字串） | `test_missing_or_bad_token_is_closed_4401` |
 | 遺失回呼的補救 | 對帳 worker 查詢金流，與回呼共用冪等函式 | 只靠金流重試；人工對帳 | 每 5 秒一次輕量查詢，換得最危險時間窗（Q2.1 ④）約 15 秒內自動收斂 | `tests/test_reconcile.py`、演練 A |
+| 每秒指標的去重 | 主鍵 `(ts, instance_id)` + `ON CONFLICT DO NOTHING`；只寫已結束的秒 | 寫入時累加（`DO UPDATE SET requests = requests + …`）；Redis 計數 | 重送不會重複計算；代價是當機時遺失最後 1–2 秒 | `test_retrying_a_flush_never_counts_twice` |
+| 延遲分位數 | 固定邊界直方圖，跨副本合併後算 | 各副本自算 p99 再平均；存原始延遲 | 誤差不超過桶寬；儲存小、可任意合併 | `test_merged_p99_is_not_the_average_of_replica_p99s` |
+| 日誌入庫 | 記憶體佇列 + `COPY` 批次；滿了丟新的並計數 | 每請求同步 INSERT；滿了阻塞 | 請求從不等資料庫；極端負載下可能丟日誌，但丟了看得到 | `test_batch_logs.py` |
+| 座位事件的寫入 | 與座位變更同一交易（多列 INSERT） | 走批次佇列 | 推播補洞的正確性優先；每筆下單多一次寫入 | `test_crash_between_publish_and_mark_only_duplicates`、Q6.1 |
+| 副本時鐘不準 | 標示 `partial` + `clock_skew` 告警，不自動平移 | 依估計偏差自動校正 ts | 不掩蓋需要修的錯誤 | `test_a_replica_20_seconds_slow_backfills_the_past` |
+| 告警評估者 | worker 與所有 API 副本都嘗試，每輪 Redis `SET NX` 選一個 | 只在 worker 評估 | worker 掛掉時仍有人發出告警 | `test_an_api_replica_alerts_when_the_worker_is_dead` |
+| 告警去重 | 部分唯一索引（每個 key 至多一筆進行中）+ 消失 10 秒才解除 + 60 秒冷卻內靜默重開 | 每次評估都通知；只靠程式判斷 | 不洗版；多個評估者同時寫入也只有一筆 | `test_concurrent_evaluators_open_one_alert`、`test_flapping_within_the_cooldown_reopens_silently` |
+| 模擬金流的日誌 | 它自己以 `COPY` 寫入同一張 `access_logs` | 只輸出到 stdout | 一個 request_id 能查到金流端發生的事；真實金流的日誌拿不到，屆時改記錄我們這端的呼叫與回呼 | 手動驗證 + `test_one_request_across_services_in_time_order` |
 
 TODO：各階段新增決策時補列。
