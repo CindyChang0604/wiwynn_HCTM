@@ -122,4 +122,8 @@ TODO(P6)。
 | 同時編輯 | `If-Match` 樂觀鎖 | 悲觀鎖 / 最後寫入者勝 | 衝突時需使用者重試 | 併發 PATCH 測試 |
 | 即時推送順序 | DB 每活動 `seq` | 依賴訊息佇列順序 | 多一個計數欄位，但多副本仍成立 | 推播測試 |
 
+| Migration 撰寫方式 | 手寫 SQL（Alembic 執行） | SQLAlchemy autogenerate | 多寫一些 SQL，但部分唯一索引、CHECK、`WHERE` 索引等關鍵約束一目了然，審查者不必讀 ORM 推測 DDL | `tests/test_schema_constraints.py` 對真實 migration 驗證 |
+| 未處理例外的 500 回應 | 在 `RequestContextMiddleware` 內攔截並輸出 Problem Details | 交給 Starlette 最外層的 `ServerErrorMiddleware` | 自己處理才能讓 500 回應仍帶有該請求的 `request_id` | `test_unhandled_error_returns_500_problem_with_request_id` |
+| API 程序模型 | 每個容器 1 個 uvicorn 程序，以 `API_REPLICAS` 水平擴充 | 單容器多 worker（`--workers N`） | 每個程序有獨立的 `instance_id`，每秒指標主鍵 `(ts, instance_id)` 不會互相覆蓋 | P6 多副本指標測試 |
+
 TODO：各階段新增決策時補列。

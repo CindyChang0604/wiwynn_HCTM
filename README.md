@@ -1,6 +1,6 @@
 # 高併發活動搶票與即時監控平台（wiwynn_HCTM）
 
-> 狀態：開發中（Phase 0 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
+> 狀態：開發中（Phase 1 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
 
 ## 專案介紹
 
@@ -29,25 +29,76 @@
 
 ## 系統架構
 
-TODO(P1)：系統架構圖（元件與資料流向）。
+```mermaid
+flowchart LR
+    C["瀏覽器 / k6"] --> P["Nginx :8080"]
+    P --> A1["api 副本 1"] & A2["api 副本 2"]
+    A1 & A2 --> PG[("PostgreSQL<br/>唯一真實來源")]
+    A1 & A2 -.-> R[("Redis<br/>快取 · 推播扇出")]
+    W["worker"] --> PG
+    W -.-> R
+    A1 & A2 --> PM["payment-mock"]
+    PM -- "回呼" --> P
+```
+
+完整元件說明與資料流見 [`docs/architecture.md`](docs/architecture.md)。
 
 ## 快速開始（Docker）
 
+需求：Docker Desktop（含 Docker Compose v2.24 以上）。
+
 ```bash
-cp .env.example .env
+cp .env.example .env        # 選用；不建立也能以預設值啟動
 docker compose up -d --build
 ```
 
-TODO(P1)：啟動後的服務網址與健康檢查方式。
+第一次建置約需 1–3 分鐘。啟動後：
 
-## 本地運行步驟
+| 網址 | 內容 |
+| --- | --- |
+| <http://localhost:8080> | 前端（目前為說明頁，Phase 8 完成） |
+| <http://localhost:8080/api/v1/docs> | API 互動式文件（Swagger UI） |
+| <http://localhost:8080/api/v1/redoc> | API 文件（ReDoc） |
+| <http://localhost:8080/readyz> | 就緒檢查（資料庫與 Redis 皆可連線時回 200） |
 
-TODO(P1)。
+確認狀態：
+
+```bash
+docker compose ps           # 所有服務應為 running / healthy，migrate 為 exited (0)
+curl http://localhost:8080/readyz
+```
+
+常用指令（完整清單見 [`Makefile`](Makefile)）：
+
+```bash
+make logs     # 追蹤所有服務日誌（JSON 格式，含 request_id）
+make down     # 停止服務（保留資料）
+make reset    # 停止服務並刪除資料庫 volume
+make psql     # 進入資料庫
+```
+
+## 本地運行步驟（不使用 Docker 執行後端）
+
+適合開發時快速重啟 API。資料庫與 Redis 仍以 Docker 啟動：
+
+```bash
+docker compose up -d postgres redis
+cd backend
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+export DATABASE_URL=postgresql+asyncpg://hctm:hctm@localhost:5433/hctm
+export REDIS_URL=redis://localhost:6380/0
+alembic upgrade head
+python -m app.seed
+uvicorn app.main:app --reload --port 8000   # API：http://localhost:8000/api/v1/docs
+python -m app.worker.main                    # 另開終端機啟動 worker
+```
 
 ## API 文件
 
-- 設計公約：[`docs/API_CONVENTIONS.md`](docs/API_CONVENTIONS.md)
-- 互動式文件：TODO(P1) 啟動後的 `/docs`、`/redoc` 網址
+- 設計公約與端點清單：[`docs/API_CONVENTIONS.md`](docs/API_CONVENTIONS.md)
+- 互動式文件：啟動後開啟 <http://localhost:8080/api/v1/docs>（ReDoc：<http://localhost:8080/api/v1/redoc>）
+- OpenAPI 規格：<http://localhost:8080/api/v1/openapi.json>
 
 ## 測試帳號
 
@@ -61,7 +112,19 @@ TODO(P1)。
 
 ## 執行測試
 
-TODO(P1)：一行指令執行全部測試。
+一行指令執行全部測試（單元、整合、併發），整合測試使用與正式環境相同的 PostgreSQL 16：
+
+```bash
+make test          # 等同 ./scripts/test.sh
+```
+
+傳參數給 pytest，例如只跑某些測試：
+
+```bash
+./scripts/test.sh -k schema -x
+```
+
+測試在獨立的 Docker Compose 專案（`hctm-test`）中執行，資料庫放在記憶體（tmpfs），跑完自動清除，不影響開發中的資料。CI（GitHub Actions）執行同一個指令，並另外驗證 `docker compose up -d --build` 能一鍵啟動。
 
 ## 文件索引
 
@@ -71,6 +134,8 @@ TODO(P1)：一行指令執行全部測試。
 | [`AI_USAGE.md`](AI_USAGE.md) | AI 工具使用紀錄與錯誤案例 |
 | `LOADTEST.md` | TODO(P9) 壓測結果與瓶頸分析 |
 | [`docs/API_CONVENTIONS.md`](docs/API_CONVENTIONS.md) | API 設計公約與端點清單 |
+| [`docs/architecture.md`](docs/architecture.md) | 系統架構圖、元件與資料流 |
+| [`.env.example`](.env.example) | 所有可調整參數與說明 |
 | [`docs/adr/`](docs/adr/) | 架構決策紀錄 |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | commit 與分支規範 |
 

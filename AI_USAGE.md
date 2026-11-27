@@ -15,8 +15,8 @@ TODO：若之後使用其他工具（如 GitHub Copilot、ChatGPT），在此補
 
 | # | 階段 / 檔案 | AI 原本寫了什麼 | 錯在哪裡 | 如何發現 | 如何修正 | 修正 commit |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | TODO | | | | | |
-| 2 | TODO | | | | | |
+| 1 | P1 / `backend/alembic/versions/0001_initial_schema.py` | 把整份建表 SQL（數十條 `CREATE TABLE` / `CREATE INDEX`）以一次 `op.execute(UPGRADE_SQL)` 執行 | asyncpg 驅動使用 prepared statement，一次只能執行一條 SQL；整段送出會失敗：`cannot insert multiple commands into a prepared statement` | 在本機對真實 PostgreSQL 16 執行 `alembic upgrade head` 時直接報錯 | 新增 `_statements()` 依 `;\n` 切分並略過純註解區塊，逐條 `op.execute`；再以 `upgrade → downgrade → upgrade` 驗證可重複執行 | 於提交前修正（同 Phase 1 migration commit） |
+| 2 | P1 / `proxy/nginx.conf` | upstream 只寫 `server api:8000;` 並搭配 `worker_processes auto`，宣稱 Nginx 會在 API 副本間輪流分配 | 每個 Nginx worker 各自維護輪詢位置；低流量時每個新連線落在不同 worker，而每個 worker 第一次都選第一台，結果請求全部打到同一個副本，多副本行為無從驗證 | 一鍵啟動後連打 4 次 `/healthz`，回傳的 `instance` 全部相同 | upstream 加上 `zone api_backend 64k;`，讓所有 worker 共用輪詢狀態；再次連打確認 `instance` 交替出現 | 於提交前修正（同 Phase 1 infra commit） |
 | 3 | TODO | | | | | |
 
 ### 預先列出的高風險觀察點

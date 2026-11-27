@@ -1,0 +1,64 @@
+# 系統架構
+
+> 初版（Phase 1）。標示「規劃」的資料流會在後續階段實作，並隨之更新本圖。
+
+## 元件與資料流
+
+```mermaid
+flowchart LR
+    subgraph Client["使用者端"]
+        U["搶票使用者<br/>瀏覽器"]
+        A["管理者<br/>監控後台"]
+        K["k6 壓測"]
+    end
+
+    subgraph Edge["入口"]
+        P["Nginx proxy :8080<br/>負載平衡 · WebSocket 升級<br/>產生 / 傳遞 X-Request-ID"]
+    end
+
+    subgraph App["應用層"]
+        API1["api 副本 1<br/>FastAPI"]
+        API2["api 副本 2<br/>FastAPI"]
+        W["worker<br/>匯入 job · 逾時釋放<br/>outbox relay · 批次寫入 · 告警"]
+        PM["payment-mock<br/>模擬金流"]
+    end
+
+    subgraph Data["資料層"]
+        PG[("PostgreSQL 16<br/>唯一真實來源<br/>訂單 · 座位 · outbox · 日誌 · 指標")]
+        R[("Redis 7<br/>憑證撤銷快取<br/>Pub/Sub 扇出 · 限流")]
+    end
+
+    U -- "HTTPS / WebSocket" --> P
+    A -- "HTTPS / WebSocket" --> P
+    K --> P
+    P --> API1
+    P --> API2
+    API1 -- "交易：鎖位 + outbox 同一交易提交" --> PG
+    API2 --> PG
+    API1 -. "撤銷快取 · 訂閱推播" .- R
+    API2 -. "撤銷快取 · 訂閱推播" .- R
+    W -- "SKIP LOCKED 認領工作" --> PG
+    W -- "發布 outbox 事件（規劃）" --> R
+    API1 -- "建立付款（規劃）" --> PM
+    PM -- "簽章回呼（規劃）" --> P
+```
+
+## 關鍵資料流
+
+1. **下單（規劃，P4）**：proxy → api →單一資料庫交易內完成「限購檢查、鎖座位、寫訂單、寫 outbox」→ 提交。正確性只由 PostgreSQL 保證。
+2. **即時推送（規劃，P5）**：worker 依 `seq` 把 outbox 發布到 Redis → 每個 api 副本轉送給自己持有的 WebSocket 連線 → 客戶端依 `seq` 偵測缺漏並重新同步。
+3. **付款（規劃，P4）**：api 呼叫 payment-mock 建立付款 → 使用者完成模擬付款 → payment-mock 以 HMAC 簽章回呼經 proxy 送回 api → 條件式更新訂單狀態。
+4. **監控（規劃，P6）**：api middleware 每秒彙總請求數、延遲直方圖、錯誤數 → 批次寫入 `metrics_per_second`；存取日誌與座位事件同樣批次寫入。
+5. **追蹤**：proxy 產生或沿用 `X-Request-ID`，api、worker、payment-mock 的每一行 JSON 日誌都帶同一個 id。
+
+## 服務一覽
+
+| 服務 | 映像 / 建置 | 副本 | 對外埠 | 說明 |
+| --- | --- | --- | --- | --- |
+| `proxy` | nginx:1.27-alpine | 1 | 8080 | 前端靜態檔、`/api/`、`/ws/`、`/payment-mock/` |
+| `api` | `backend/`（target `base`） | 2（`API_REPLICAS`） | — | 記憶體上限 512MB |
+| `worker` | `backend/` | 1（`WORKER_REPLICAS`） | — | 可多副本，工作以 `SKIP LOCKED` 認領 |
+| `payment-mock` | `services/payment-mock/` | 1 | — | 經 proxy `/payment-mock/` 存取 |
+| `migrate` | `backend/` | 一次性 | — | `alembic upgrade head` + 建立測試帳號 |
+| `postgres` | postgres:16-alpine | 1 | 5433（除錯用） | 資料存於 volume `pgdata` |
+| `redis` | redis:7-alpine | 1 | — | 不持久化；清空後系統仍正確 |
