@@ -1,0 +1,101 @@
+"""Test fixtures.
+
+Integration tests run against a real PostgreSQL of the same major version as
+production (QA-02) — never SQLite — because the guarantees under test
+(row locks, partial unique indexes, SKIP LOCKED) are PostgreSQL behaviour.
+"""
+
+import asyncio
+import os
+import subprocess
+from pathlib import Path
+
+# Configure before the app (and its cached settings) is imported.
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://hctm:hctm@localhost:5432/hctm_test")
+os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
+os.environ["DB_NULL_POOL"] = "true"
+os.environ.setdefault("APP_ENV", "test")
+os.environ.setdefault("JWT_SECRET", "test-secret")
+
+import asyncpg  # noqa: E402
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+from redis.asyncio import Redis  # noqa: E402
+
+from app.core.config import get_settings  # noqa: E402
+from app.main import create_app  # noqa: E402
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+def _raw_dsn() -> str:
+    return get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://")
+
+
+async def _drop_schema() -> None:
+    conn = await asyncpg.connect(_raw_dsn())
+    try:
+        await conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+    finally:
+        await conn.close()
+
+
+async def _list_tables() -> list[str]:
+    conn = await asyncpg.connect(_raw_dsn())
+    try:
+        rows = await conn.fetch(
+            "SELECT tablename FROM pg_tables WHERE schemaname='public' "
+            "AND tablename <> 'alembic_version'"
+        )
+    finally:
+        await conn.close()
+    return [r["tablename"] for r in rows]
+
+
+@pytest.fixture(scope="session")
+def tables() -> list[str]:
+    """Rebuild the schema from the real migrations once per test run."""
+    asyncio.run(_drop_schema())
+    subprocess.run(["alembic", "upgrade", "head"], cwd=BACKEND_DIR, check=True, capture_output=True)
+    return asyncio.run(_list_tables())
+
+
+@pytest.fixture(autouse=True)
+async def clean_db(tables: list[str]):
+    conn = await asyncpg.connect(_raw_dsn())
+    try:
+        await conn.execute(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE")
+    finally:
+        await conn.close()
+    redis = Redis.from_url(get_settings().redis_url)
+    await redis.flushdb()
+    await redis.aclose()
+    yield
+
+
+@pytest.fixture
+async def db():
+    """A raw asyncpg connection for arranging data and asserting on state."""
+    conn = await asyncpg.connect(_raw_dsn())
+    try:
+        yield conn
+    finally:
+        await conn.close()
+
+
+@pytest.fixture
+def app():
+    return create_app()
+
+
+@pytest.fixture
+async def client(app):
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+    # Each test has its own event loop; drop loop-bound clients.
+    from app.core.db import dispose_engine
+    from app.core.redis import close_redis
+
+    await close_redis()
+    await dispose_engine()

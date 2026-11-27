@@ -1,0 +1,43 @@
+# Runs the full test suite against a throw-away PostgreSQL 16 and Redis,
+# the same versions as production (QA-02). One command (QA-03):
+#
+#   make test        # or: ./scripts/test.sh
+#
+name: hctm-test
+
+services:
+  postgres-test:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: hctm
+      POSTGRES_PASSWORD: hctm
+      POSTGRES_DB: hctm_test
+    command: ["postgres", "-c", "max_connections=300", "-c", "fsync=off"]
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hctm -d hctm_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  redis-test:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  tests:
+    build:
+      context: ./backend
+      target: test
+    environment:
+      DATABASE_URL: postgresql+asyncpg://hctm:hctm@postgres-test:5432/hctm_test
+      REDIS_URL: redis://redis-test:6379/15
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+      redis-test:
+        condition: service_healthy
