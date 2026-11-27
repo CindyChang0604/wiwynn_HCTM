@@ -23,6 +23,7 @@
 | A11 | 草稿活動只有擁有者與 Admin 看得到；其他人存取時回 404 | Viewer「只能瀏覽活動」指已發布的活動；草稿是未公開資訊 | — |
 | A12 | `seat_number` 為 1–100000 的整數；`row_label` 為 1–20 字元文字 | 整數才能讓配位依座號正確排序（文字排序會把 10 排在 2 前面） | 若場館座號含字母，改為文字並另存排序鍵 |
 | A13 | 匯入檔的「同一檔案」以內容 SHA-256 判斷，與檔名、模式無關 | 需求是「內容相同的檔案」 | 同內容改用不同模式重傳，會拿到第一次的 job |
+| A18 | 銷售報表只計已付款訂單；待付款、已取消、已過期不計入金額與明細 | 「銷售」指已成交；待付款可能逾時釋放，計入會高估營收 | 若需「含待付款」的報表，加一個 `status` 參數 |
 | A8 | 單人開發、時程 24 小時，優先保證正確性與可驗證性 | 測試評分重點 | 次要功能列入 README「已知問題」 |
 
 ## 1. Q1 座位不超賣
@@ -573,4 +574,35 @@ RESULT: alert 61.1s after the payment started (threshold ALERT_PAYMENT_STUCK_SEC
 | 告警去重 | 部分唯一索引（每個 key 至多一筆進行中）+ 消失 10 秒才解除 + 60 秒冷卻內靜默重開 | 每次評估都通知；只靠程式判斷 | 不洗版；多個評估者同時寫入也只有一筆 | `test_concurrent_evaluators_open_one_alert`、`test_flapping_within_the_cooldown_reopens_silently` |
 | 模擬金流的日誌 | 它自己以 `COPY` 寫入同一張 `access_logs` | 只輸出到 stdout | 一個 request_id 能查到金流端發生的事；真實金流的日誌拿不到，屆時改記錄我們這端的呼叫與回呼 | 手動驗證 + `test_one_request_across_services_in_time_order` |
 
-TODO：各階段新增決策時補列。
+| 報表的產生方式 | 同步：請求中產生，寫成暫存檔再串流回傳 | 背景 job：建立匯出 job，完成後以連結下載 | 50 萬筆約 55 秒，在 nginx 的 300 秒逾時內，實作與使用都簡單；代價是等待期間沒有進度。若資料再多一個數量級或要排程寄送，改成背景 job（可沿用座位匯入的 job 機制）。見 §8 | `test_reports.py`、LOADTEST.md §3 |
+| 報表的記憶體 | server-side cursor 每批 2000 筆 + XlsxWriter `constant_memory` + 暫存檔 | 一次查出全部；openpyxl 一般模式 | 記憶體不隨訂單數成長；代價是工作表必須依列順序寫入、寫完不能回頭改 | `test_memory_does_not_grow_with_the_number_of_orders` |
+| 同時匯出 | 每個副本同時只跑一個，第二個回 429 + `Retry-After` | 不限制；全系統排隊 | 單一副本的記憶體可預測；其他副本仍可接受匯出 | `test_one_export_at_a_time_per_replica` |
+| 報表的時區 | 由 PostgreSQL `AT TIME ZONE` 轉換，表頭標明時區 | 在 Python 逐列轉換 | 少一次逐列計算；時區名稱先以 `zoneinfo` 驗證 | `test_times_are_in_the_requested_zone_and_say_so` |
+
+## 8. 報表匯出（F5-01 ～ F5-04）
+
+`GET /api/v1/events/{id}/reports/sales.xlsx?tz=Asia/Taipei`（`app/reports/sales.py`）。
+
+**內容**：三張工作表。
+- **摘要**：活動資訊、已付款訂單數、總售出張數、票價總額、服務費總額、總營收、匯出時間、時區與計入範圍說明。
+- **區域彙總**：每區的座位數、已售、保留中、可售、售出金額、售出率。
+- **訂單明細**：每筆已付款訂單一列。
+
+摘要與區域彙總都是 SQL 聚合，不是在 Python 加總明細。
+
+**時區（F5-02）**：`tz` 參數預設為 `REPORT_TIMEZONE`，先以 `zoneinfo` 驗證，不合法回 422 `INVALID_TIMEZONE`。轉換由 PostgreSQL `AT TIME ZONE` 處理。每個時間欄的表頭都寫明時區，例如「下單時間（Asia/Taipei）」，摘要頁另有一行說明。
+
+**金額（F5-03）**：一律以數值寫入，套用 `#,##0` 數字格式，Excel 可直接加總。測試檢查儲存格類型是數字，不是文字。
+
+**512MB 內完成（F5-04）**：
+1. 資料庫以 server-side cursor（`session.stream`）每次取 2000 筆，不一次載入。
+2. XlsxWriter 使用 `constant_memory` 模式，每寫完一列就存到暫存檔。
+3. 完成的活頁簿是暫存檔，串流回傳後刪除。
+4. 寫 Excel 是 CPU 工作，放在執行緒（`asyncio.to_thread`），匯出期間該副本仍能回應其他請求。
+5. 每個副本同時只跑一個匯出，避免多個大匯出疊加。
+
+實測：50 萬筆（45 萬筆已付款）在 512MB 的 API 容器內 54.9 秒完成，API 程序 RSS 只增加 3 MB，容器匿名記憶體峰值 99 MB（LOADTEST.md §3）。
+
+**權限**：Admin 與 Viewer 可匯出所有看得到的活動；User 只能匯出自己建立的活動，其他活動回 403；看不到的草稿回 404。已納入權限矩陣測試。
+
+**同步還是背景 job**：目前採同步，因為 50 萬筆約 55 秒，在 nginx 300 秒的逾時內，而且使用者只要點一次就拿到檔案。缺點是等待時沒有進度，連線中斷就要重來。若資料量再大一個數量級、需要排程寄送，或要顯示進度，就改成背景 job：沿用座位匯入的 job 表與 `SKIP LOCKED` 認領機制，worker 產生檔案、存入資料庫或物件儲存，完成後推播下載連結。

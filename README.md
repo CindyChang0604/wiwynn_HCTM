@@ -1,6 +1,6 @@
 # 高併發活動搶票與即時監控平台（wiwynn_HCTM）
 
-> 狀態：開發中（Phase 6 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
+> 狀態：開發中（Phase 7 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
 
 ## 專案介紹
 
@@ -136,6 +136,22 @@ curl -s http://localhost:8080/api/v1/auth/me -H "Authorization: Bearer $TOKEN"
 4. 服務費為票價總和 5%，四捨五入至整數元。
 
 如何保證座位不會賣兩次、限購不會被繞過、重試不會重複下單，見 [`DESIGN.md`](DESIGN.md) Q1–Q3；拿掉保護後測試會失敗的演練見 [`docs/drills/`](docs/drills/README.md)。
+
+## 銷售報表
+
+`GET /api/v1/events/{id}/reports/sales.xlsx?tz=Asia/Taipei` 下載 Excel，三張工作表：摘要、區域彙總、訂單明細。
+
+- 只計已付款訂單。
+- 時間依 `tz` 轉換，預設 `REPORT_TIMEZONE`，表頭標明時區。
+- 金額為數值格式。
+- Admin、Viewer 可匯出所有活動，User 只能匯出自己建立的活動。
+
+50 萬筆訂單在 512MB 的 API 容器內約 55 秒完成，記憶體不隨訂單數成長（LOADTEST.md §3）。自行重現：
+
+```bash
+docker compose exec api python -m bench.seed_orders --orders 500000
+docker compose exec api python -m bench.bench_report --event <印出的活動編號>
+```
 
 ## 即時座位推播
 
