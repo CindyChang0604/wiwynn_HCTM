@@ -144,3 +144,25 @@ async def test_every_foreign_key_has_a_usable_index(db):
     )
     missing = {(r["tbl"], r["col"]) for r in rows} - exempt
     assert missing == set()
+
+
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        # payment callback / cancel / expiry find an order's seats by order_id
+        ("seats", "order_id"),
+        # "which processes are alive": monitoring page and instance_silent alert
+        ("metrics_per_second", "db_received_at"),
+    ],
+)
+async def test_hot_lookups_have_an_index(db, table, column):
+    """Lookups that load test A found scanning whole tables (LOADTEST.md §8.8):
+    the column must lead some index."""
+    found = await db.fetchval(
+        """SELECT count(*) FROM pg_index i
+           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+           WHERE i.indrelid = $1::regclass AND a.attname = $2""",
+        table,
+        column,
+    )
+    assert found >= 1, f"{table}({column}) has no index"
