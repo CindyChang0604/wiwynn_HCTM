@@ -26,6 +26,13 @@ class Settings(BaseSettings):
     # --- Auth ---
     jwt_secret: str = "change-me"
     access_token_ttl_seconds: int = 3600
+    # Redis cache of session/user validity in front of the DB check (DQ-5.1).
+    auth_cache_enabled: bool = True
+    auth_cache_ttl_seconds: int = 60
+    # argon2id cost. Memory is per concurrent hash, so keep it modest inside a
+    # 512 MB container (OWASP minimum: 19 MiB, t=2, p=1).
+    password_hash_memory_kib: int = 19_456
+    password_hash_time_cost: int = 2
 
     # --- Ticketing rules ---
     seat_hold_seconds: int = 600
