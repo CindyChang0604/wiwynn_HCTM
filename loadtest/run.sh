@@ -39,7 +39,11 @@ RUN="$(date +%Y%m%d-%H%M%S)-$SCENARIO"
 OUT="loadtest/results/$RUN"
 mkdir -p "$OUT" loadtest/work
 
+OBS=""
 restore() {
+  # Also on Ctrl+C: a background job in a script ignores SIGINT, so the
+  # sampler would keep running after the script is gone.
+  if [ -n "$OBS" ]; then kill "$OBS" 2>/dev/null || true; fi
   echo "== restoring the normal configuration (seat hold back to its default)"
   docker compose up -d api worker >/dev/null 2>&1 || true
 }
@@ -75,6 +79,7 @@ observe_start() {  # $1 = sub-directory for the samples
 }
 observe_stop() {
   kill "$OBS" 2>/dev/null || true; wait "$OBS" 2>/dev/null || true
+  OBS=""
 }
 
 psql_q() {
