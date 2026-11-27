@@ -8,6 +8,7 @@ nothing in production. This guards the registry itself.
 import asyncio
 
 from app.imports.worker import run_import_jobs
+from app.monitoring.alerts import evaluate_alerts
 from app.orders.idempotency import purge_expired
 from app.orders.service import expire_holds
 from app.payments.reconcile import reconcile_payments
@@ -24,6 +25,7 @@ def test_required_tasks_are_registered():
     assert tasks["outbox-relay"].interval_seconds <= 0.1  # push latency budget
     assert tasks["expire-holds"].interval_seconds <= 1.0  # seats freed within ~1 s of expiry
     assert tasks["reconcile-payments"].run is reconcile_payments
+    assert tasks["evaluate-alerts"].run is evaluate_alerts
 
 
 async def test_task_loop_keeps_running_after_a_failure():

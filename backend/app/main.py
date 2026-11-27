@@ -1,6 +1,8 @@
 """FastAPI application entry point."""
 
 import asyncio
+import contextlib
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -15,12 +17,14 @@ from app.api.routers import (
     orders,
     realtime,
 )
+from app.core.config import get_settings
 from app.core.db import dispose_engine, get_engine
 from app.core.errors import install_error_handlers
 from app.core.logging import setup_logging
 from app.core.middleware import RequestContextMiddleware
 from app.core.redis import close_redis
 from app.monitoring import runtime
+from app.monitoring.alerts import evaluate_alerts
 from app.payments.provider import close_client
 
 API_PREFIX = "/api/v1"
@@ -44,9 +48,13 @@ async def lifespan(app: FastAPI):
     get_engine()
     stop = asyncio.Event()
     monitor = asyncio.create_task(runtime.run(stop), name="monitoring")
+    # API replicas evaluate alerts too, so "worker silent" fires even when the
+    # worker is the thing that died; one evaluator wins each round.
+    alerting = asyncio.create_task(_alert_loop(stop), name="alerts")
     yield
     stop.set()
     await monitor
+    await alerting
     hub = getattr(app.state, "hub", None)
     if hub is not None:
         await hub.stop()
@@ -56,6 +64,17 @@ async def lifespan(app: FastAPI):
     await close_redis()
     await close_client()
     await dispose_engine()
+
+
+async def _alert_loop(stop: asyncio.Event) -> None:
+    interval = get_settings().alert_eval_interval_seconds
+    while not stop.is_set():
+        try:
+            await evaluate_alerts()
+        except Exception:
+            logging.getLogger("alerts").exception("alert evaluation failed")
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), timeout=interval)
 
 
 def _ws_connections(app: FastAPI) -> int:

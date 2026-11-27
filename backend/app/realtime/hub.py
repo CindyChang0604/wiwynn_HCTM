@@ -32,6 +32,7 @@ log = logging.getLogger("realtime")
 
 EVENT_PATTERN = "hctm:event:*"
 AUTH_CHANNEL = "hctm:auth"
+ALERT_CHANNEL = "hctm:alerts"  # app/monitoring/alerts.py publishes here
 _EVENT_PREFIX = len("hctm:event:")
 
 # WebSocket close codes (4000-4999 are application defined).
@@ -99,6 +100,7 @@ class Hub:
         self._reader: asyncio.Task | None = None
         self._ready = asyncio.Event()
         self.reconnects = 0
+        self._alert_listeners: set[asyncio.Queue] = set()
 
     # ------------------------------------------------------------ lifecycle
     async def start(self) -> None:
@@ -128,6 +130,15 @@ class Hub:
             if not conns:
                 del self._by_event[conn.event_id]
                 self._last_seq.pop(conn.event_id, None)
+
+    def listen_alerts(self) -> asyncio.Queue:
+        """Admin monitor streams receive every alert event of the system."""
+        q: asyncio.Queue = asyncio.Queue(maxsize=100)
+        self._alert_listeners.add(q)
+        return q
+
+    def stop_listening_alerts(self, q: asyncio.Queue) -> None:
+        self._alert_listeners.discard(q)
 
     def connections(self) -> list[Connection]:
         return [c for conns in self._by_event.values() for c in conns]
@@ -159,7 +170,7 @@ class Hub:
             pubsub = (self._redis or get_redis()).pubsub()
             try:
                 await pubsub.psubscribe(EVENT_PATTERN)
-                await pubsub.subscribe(AUTH_CHANNEL)
+                await pubsub.subscribe(AUTH_CHANNEL, ALERT_CHANNEL)
                 if self._ready.is_set():  # this is a reconnect: messages were lost
                     self.reconnects += 1
                     self._resync_all("stream_interrupted")
@@ -182,6 +193,12 @@ class Hub:
     def _dispatch(self, chan: str, data: str) -> None:
         if chan == AUTH_CHANNEL:
             self._on_credentials_changed(json.loads(data))
+            return
+        if chan == ALERT_CHANNEL:
+            for q in list(self._alert_listeners):
+                if q.full():
+                    q.get_nowait()
+                q.put_nowait(data)
             return
         try:
             event_id = int(chan[_EVENT_PREFIX:])

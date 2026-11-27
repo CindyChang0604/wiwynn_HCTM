@@ -83,6 +83,10 @@ MATRIX: dict[tuple[str, str], Rule] = {
     ("GET", "/api/v1/auth/me"): Rule(AUTHED),
     ("GET", "/api/v1/admin/users"): Rule(ADMIN),
     ("GET", "/api/v1/admin/metrics"): Rule(ADMIN),
+    ("GET", "/api/v1/admin/alerts"): Rule(ADMIN),
+    ("POST", "/api/v1/admin/alerts/{alert_id}/ack"): Rule(
+        ADMIN, lambda ctx: ("/api/v1/admin/alerts/999999/ack", {})
+    ),
     ("PATCH", "/api/v1/admin/users/{user_id}"): Rule(
         ADMIN,
         lambda ctx: (f"/api/v1/admin/users/{ctx['spare_id']}", {"json": {"role": "viewer"}}),

@@ -10,7 +10,7 @@ import pytest
 from websockets.asyncio.client import connect
 
 from app.monitoring.metrics import MetricsCollector
-from tests.wsutil import close_code, recv, tok
+from tests.wsutil import close_code, recv, recv_type, tok
 
 
 class Clock:
@@ -147,11 +147,12 @@ async def test_admins_get_a_snapshot_then_one_push_per_second(servers, admin):
     async with connect(f"{base}/ws/admin/monitor?token={tok(admin)}") as ws:
         first = await recv(ws)
         assert first["type"] == "metrics" and len(first["points"]) == 60
+        assert (await recv(ws))["type"] == "alerts"  # open alerts follow the snapshot
         t0 = asyncio.get_running_loop().time()
-        push = await recv(ws, 3)
-        assert push["type"] == "metrics" and len(push["points"]) == 5
+        push = await recv_type(ws, "metrics", 3)
+        assert len(push["points"]) == 5
         assert set(push) >= {"summary", "instances", "complete_until"}
-        await recv(ws, 3)
+        await recv_type(ws, "metrics", 3)
         assert asyncio.get_running_loop().time() - t0 < 3.5
 
 
@@ -180,9 +181,10 @@ async def test_one_query_per_second_however_many_admins_watch(servers, admin, mo
     async with connect(url) as w1, connect(url) as w2, connect(url) as w3:
         for w in (w1, w2, w3):
             await recv(w)  # initial snapshots: one query each
+            await recv(w)  # open alerts
         calls.clear()
         for w in (w1, w2, w3):
-            await recv(w, 3)
-            await recv(w, 3)
+            await recv_type(w, "metrics", 3)
+            await recv_type(w, "metrics", 3)
     assert calls.count(5) <= 3  # ~2 s of pushes to 3 viewers: one query per second
     _ = json  # keep import for debugging dumps

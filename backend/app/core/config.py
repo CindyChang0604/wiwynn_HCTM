@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     alert_p99_ms_threshold: float = 1000.0
     alert_payment_fail_rate_threshold: float = 0.3
     alert_clock_skew_seconds: float = 5.0
+    alert_payment_stuck_seconds: int = 60
+    alert_resolve_after_seconds: int = 10
 
     # --- Reports ---
     report_timezone: str = "Asia/Taipei"

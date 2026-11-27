@@ -16,17 +16,20 @@ import asyncio
 import contextlib
 import json
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, WebSocket
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.routers.realtime import _authenticate, _receive, _token
+from app.api.routers.realtime import _authenticate, _receive, _token, get_hub
 from app.auth.deps import AdminOnly
 from app.auth.service import Principal
 from app.core.db import get_session, get_sessionmaker
+from app.core.errors import AppError
 from app.monitoring.query import system_metrics
 from app.realtime.hub import CLOSE_UNAUTHENTICATED
-from app.schemas.monitoring import SystemMetrics
+from app.schemas.monitoring import AlertOut, SystemMetrics
 
 router = APIRouter(tags=["monitoring"])
 
@@ -105,6 +108,8 @@ def get_live(ws: WebSocket) -> LiveMetrics:
 
 @router.websocket("/ws/admin/monitor")
 async def monitor_stream(ws: WebSocket) -> None:
+    """Metrics every second, plus ``{"type":"alert","event":"fired"|"resolved"}``
+    the moment any evaluator records one, plus the open alerts on connect."""
     await ws.accept()
     token = _token(ws)
     auth = await _authenticate(token)
@@ -114,28 +119,98 @@ async def monitor_stream(ws: WebSocket) -> None:
     if auth[1].role != "admin":
         await ws.close(CLOSE_FORBIDDEN, "admins only")
         return
-    async with get_sessionmaker()() as session:
-        await ws.send_text(_dumps(await system_metrics(session, 60)))
+    hub = get_hub(ws)
+    await hub.start()
+    alerts_q = hub.listen_alerts()  # before reading open alerts: nothing slips between
     live = get_live(ws)
-    queue = live.subscribe()
+    metrics_q = live.subscribe()
     receiver = asyncio.create_task(_receive(ws))
+    m = a = None
     try:
+        async with get_sessionmaker()() as session:
+            await ws.send_text(_dumps(await system_metrics(session, 60)))
+            open_now = await list_alerts(session, "open", 100)
+        await ws.send_text(json.dumps({"type": "alerts", "open": open_now}, default=str))
         sent = 0
-        while not receiver.done():
-            getter = asyncio.create_task(queue.get())
-            done, _ = await asyncio.wait({getter, receiver}, return_when=asyncio.FIRST_COMPLETED)
-            if getter not in done:
-                getter.cancel()
+        m = asyncio.create_task(metrics_q.get())
+        a = asyncio.create_task(alerts_q.get())
+        while True:
+            done, _ = await asyncio.wait({m, a, receiver}, return_when=asyncio.FIRST_COMPLETED)
+            if receiver in done:
                 break
-            await ws.send_text(getter.result())
-            sent += 1
-            if sent % REAUTH_EVERY == 0 and await _authenticate(token) is None:
-                await ws.close(CLOSE_UNAUTHENTICATED, "credentials revoked")
-                break
+            if a in done:
+                await ws.send_text(a.result())
+                a = asyncio.create_task(alerts_q.get())
+            if m in done:
+                await ws.send_text(m.result())
+                m = asyncio.create_task(metrics_q.get())
+                sent += 1
+                if sent % REAUTH_EVERY == 0 and await _authenticate(token) is None:
+                    await ws.close(CLOSE_UNAUTHENTICATED, "credentials revoked")
+                    break
     except Exception:  # client went away mid-send
         pass
     finally:
-        live.unsubscribe(queue)
-        receiver.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await receiver
+        live.unsubscribe(metrics_q)
+        hub.stop_listening_alerts(alerts_q)
+        for t in (m, a, receiver):
+            if t is not None:
+                t.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await t
+
+
+# ------------------------------------------------------------------ alerts
+_ALERT_COLUMNS = """id, rule, severity, message, details, dedupe_key, fired_at, last_seen_at,
+                    resolved_at, acked_at, acked_by, occurrences"""
+
+
+async def list_alerts(session: AsyncSession, state: str, limit: int) -> list[dict]:
+    where = {"open": "WHERE resolved_at IS NULL", "resolved": "WHERE resolved_at IS NOT NULL",
+             "all": ""}[state]  # fmt: skip
+    rows = (
+        await session.execute(
+            text(f"SELECT {_ALERT_COLUMNS} FROM alerts {where} ORDER BY fired_at DESC, id DESC "
+                 "LIMIT :n"),
+            {"n": limit},
+        )
+    ).all()  # fmt: skip
+    return [dict(r._mapping) for r in rows]
+
+
+@router.get(
+    "/api/v1/admin/alerts",
+    response_model=list[AlertOut],
+    summary="Alerts, newest first (open ones: still happening)",
+)
+async def get_alerts(
+    state: Literal["open", "resolved", "all"] = "open",
+    limit: int = Query(50, ge=1, le=500),
+    _: Principal = AdminOnly,
+    session: AsyncSession = Depends(get_session),
+):
+    return await list_alerts(session, state, limit)
+
+
+@router.post(
+    "/api/v1/admin/alerts/{alert_id}/ack",
+    response_model=AlertOut,
+    summary="Acknowledge an alert (someone is on it); it still resolves by itself",
+)
+async def ack_alert(
+    alert_id: int,
+    principal: Principal = AdminOnly,
+    session: AsyncSession = Depends(get_session),
+):
+    row = (
+        await session.execute(
+            text(f"""UPDATE alerts SET acked_at = coalesce(acked_at, now()),
+                                       acked_by = coalesce(acked_by, :me)
+                     WHERE id = :id RETURNING {_ALERT_COLUMNS}"""),
+            {"id": alert_id, "me": principal.id},
+        )
+    ).first()
+    if row is None:
+        raise AppError(404, "NOT_FOUND", "Alert not found")
+    await session.commit()
+    return dict(row._mapping)

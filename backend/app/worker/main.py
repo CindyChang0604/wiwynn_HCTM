@@ -19,6 +19,7 @@ from app.core.logging import setup_logging
 from app.core.redis import close_redis
 from app.imports.worker import run_import_jobs
 from app.monitoring import runtime
+from app.monitoring.alerts import evaluate_alerts
 from app.orders.idempotency import purge_expired
 from app.orders.service import expire_holds
 from app.payments.reconcile import reconcile_payments
@@ -50,6 +51,7 @@ TASKS: list[PeriodicTask] = [
     PeriodicTask(
         "reconcile-payments", get_settings().payment_reconcile_interval_seconds, reconcile_payments
     ),
+    PeriodicTask("evaluate-alerts", get_settings().alert_eval_interval_seconds, evaluate_alerts),
 ]
 
 

@@ -1,6 +1,7 @@
 """Monitoring API shapes (F4-01)."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -52,3 +53,18 @@ class SystemMetrics(BaseModel):
     points: list[MetricPoint]
     summary: MetricSummary
     instances: list[InstanceStatus]
+
+
+class AlertOut(BaseModel):
+    id: int
+    rule: str
+    severity: Literal["info", "warning", "critical"]
+    message: str
+    details: dict
+    dedupe_key: str = Field(description="One open alert per key, e.g. instance_silent:<id>")
+    fired_at: datetime
+    last_seen_at: datetime = Field(description="Last evaluation that still saw the condition.")
+    resolved_at: datetime | None
+    acked_at: datetime | None
+    acked_by: int | None
+    occurrences: int
