@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     # --- Realtime push ---
     ws_send_queue_size: int = 256
     ws_heartbeat_seconds: int = 5
+    # How often the worker moves committed seat changes from the outbox to
+    # Redis; bounds the commit-to-push latency.
+    relay_interval_ms: int = 50
 
     # --- Monitoring: batched writes & alerts ---
     batch_flush_interval_ms: int = 500

@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.imports.parser import FileError, RowError, SeatRow, parse_rows
+from app.realtime.relay import publish_transient
 
 log = logging.getLogger("imports")
 
@@ -65,8 +66,11 @@ async def claim_next(token: str) -> dict | None:
         return dict(row._mapping) if row else None
 
 
-async def _progress(job_id: int, token: str, processed: int, total: int | None = None) -> None:
-    """Separate short transaction so readers see progress during the import."""
+async def _progress(
+    job_id: int, token: str, processed: int, total: int | None = None, event_id: int | None = None
+) -> None:
+    """Separate short transaction so readers see progress during the import;
+    also pushed to the event's live channel (best effort, F2-12)."""
     async with get_sessionmaker()() as session:
         updated = (
             await session.execute(
@@ -81,6 +85,10 @@ async def _progress(job_id: int, token: str, processed: int, total: int | None =
         await session.commit()
     if updated is None:
         raise Abandoned()
+    if event_id is not None:
+        await publish_transient(event_id, {"type": "import_progress", "job_id": job_id,
+                                           "status": "running", "processed_rows": processed,
+                                           "total_rows": total})  # fmt: skip
 
 
 async def _finish(
@@ -171,13 +179,13 @@ async def process(job: dict, token: str) -> str:
                     n += 1
                     (valid if isinstance(item, SeatRow) else errors).append(item)
                     if n % PROGRESS_EVERY == 0:
-                        await _progress(job_id, token, n)
+                        await _progress(job_id, token, n, event_id=event_id)
             except FileError as exc:
                 await _finish(session, job_id, token, "failed", processed=n, inserted=0,
                               errors=0, message=str(exc))  # fmt: skip
                 await session.commit()
                 return "failed"
-            await _progress(job_id, token, n, n)
+            await _progress(job_id, token, n, n, event_id=event_id)
 
             # Cancellation point just before writing anything.
             if not await _creator_may_import(session, job["created_by"]):
@@ -247,6 +255,10 @@ async def process(job: dict, token: str) -> str:
             await _finish(session, job_id, token, status, processed=n, inserted=inserted,
                           errors=len(errors), message=message)  # fmt: skip
             await session.commit()
+            await publish_transient(event_id, {"type": "import_progress", "job_id": job_id,
+                                               "status": status, "processed_rows": n,
+                                               "total_rows": n, "inserted_rows": inserted,
+                                               "error_rows": len(errors)})  # fmt: skip
             log.info(
                 "import job %s %s: %s rows, %s inserted, %s errors in %.2fs",
                 job_id, status, n, inserted, len(errors), time.perf_counter() - started,

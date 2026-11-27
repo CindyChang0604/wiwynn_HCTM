@@ -10,6 +10,7 @@ import asyncio
 from app.imports.worker import run_import_jobs
 from app.orders.idempotency import purge_expired
 from app.orders.service import expire_holds
+from app.realtime.relay import relay_outbox
 from app.worker import main as worker_main
 
 
@@ -18,6 +19,8 @@ def test_required_tasks_are_registered():
     assert tasks["seat-imports"].run is run_import_jobs
     assert tasks["expire-holds"].run is expire_holds
     assert tasks["purge-idempotency-keys"].run is purge_expired
+    assert tasks["outbox-relay"].run is relay_outbox
+    assert tasks["outbox-relay"].interval_seconds <= 0.1  # push latency budget
     assert tasks["expire-holds"].interval_seconds <= 1.0  # seats freed within ~1 s of expiry
 
 

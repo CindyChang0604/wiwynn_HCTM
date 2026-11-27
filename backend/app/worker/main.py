@@ -20,6 +20,7 @@ from app.core.redis import close_redis
 from app.imports.worker import run_import_jobs
 from app.orders.idempotency import purge_expired
 from app.orders.service import expire_holds
+from app.realtime.relay import relay_outbox
 
 log = logging.getLogger("worker")
 
@@ -43,6 +44,7 @@ TASKS: list[PeriodicTask] = [
     # long an expired hold can linger before its seats are released.
     PeriodicTask("expire-holds", 1.0, expire_holds),
     PeriodicTask("purge-idempotency-keys", 3600.0, purge_expired),
+    PeriodicTask("outbox-relay", get_settings().relay_interval_ms / 1000, relay_outbox),
 ]
 
 
