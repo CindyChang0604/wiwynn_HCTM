@@ -50,16 +50,16 @@
 | 202 | 已受理、背景處理（座位匯入 job、大型報表） | — |
 | 204 | 成功且無內容（登出、刪除） | — |
 | 400 | 請求格式錯誤（JSON 壞掉、檔案格式無法辨識） | `BAD_REQUEST` |
-| 401 | 未登入、token 過期或已失效 | `UNAUTHENTICATED` |
+| 401 | 未登入、token 過期或已失效；金流回呼簽章錯誤 | `UNAUTHENTICATED`、`INVALID_SIGNATURE` |
 | 403 | 已登入但無權限 | `FORBIDDEN` |
 | 404 | 資源不存在，或無權得知其存在 | `NOT_FOUND` |
-| 409 | 狀態衝突：座位已被占、超過限購、有訂單的活動不可刪、冪等請求處理中、狀態不允許此操作、Email 已註冊、不可移除最後一位 Admin | `SEAT_UNAVAILABLE`、`PURCHASE_LIMIT_EXCEEDED`、`EVENT_HAS_ORDERS`、`IDEMPOTENCY_IN_PROGRESS`、`INVALID_STATE`、`EMAIL_TAKEN`、`LAST_ADMIN` |
+| 409 | 狀態衝突：座位已被占、超過限購、有訂單的活動不可刪、冪等請求處理中、狀態不允許此操作、Email 已註冊、不可移除最後一位 Admin | `SEAT_UNAVAILABLE`、`INSUFFICIENT_SEATS`、`NOT_ON_SALE`、`PURCHASE_LIMIT_EXCEEDED`、`EVENT_HAS_ORDERS`、`IDEMPOTENCY_IN_PROGRESS`、`INVALID_STATE`、`EMAIL_TAKEN`、`LAST_ADMIN` |
 | 412 | `If-Match` 版本不符（同時編輯） | `VERSION_MISMATCH` |
 | 413 | 上傳檔案超過 20MB | `PAYLOAD_TOO_LARGE` |
 | 422 | 驗證失敗：欄位錯誤、張數不在 1–4、CSV 列數超過 100,000、同 key 不同內容、cursor 無效 | `VALIDATION_ERROR`、`TOO_MANY_ROWS`、`IDEMPOTENCY_KEY_REUSED`、`INVALID_CURSOR` |
 | 428 | 需要 `If-Match` 或 `Idempotency-Key` 卻未提供 | `PRECONDITION_REQUIRED` |
 | 429 | 觸發限流 | `RATE_LIMITED` |
-| 500 / 503 | 伺服器錯誤 / 依賴服務不可用 | `INTERNAL_ERROR` / `SERVICE_UNAVAILABLE` |
+| 500 / 503 | 伺服器錯誤 / 依賴服務不可用（含金流） | `INTERNAL_ERROR` / `SERVICE_UNAVAILABLE`、`PAYMENT_PROVIDER_UNAVAILABLE` |
 
 ## 5. 分頁、篩選、排序
 
@@ -82,7 +82,8 @@
 
 ## 7. 冪等（Idempotency-Key）
 
-- 建立訂單（`POST /events/{id}/orders`）**必須**帶 `Idempotency-Key`（UUID），缺少回 428。
+- 建立訂單（`POST /events/{id}/orders`）**必須**帶 `Idempotency-Key`（8–100 字元，建議 UUID），缺少回 428。
+- 業務失敗（例如 409 座位已被買走）也會被記錄並回放；非預期錯誤（5xx）不記錄，可直接重試。
 - 範圍：`(user_id, key)`；保留 24 小時（可由 `.env` 調整）。
 
 | 情況 | 回應 |
@@ -116,11 +117,11 @@
 | GET | `/api/v1/seat-imports/{job_id}/errors` | 錯誤報告（原始列號與原因，分頁） | 建立者、Admin |
 | GET | `/api/v1/seat-imports/{job_id}/errors.csv` | 下載完整錯誤報告（CSV，串流輸出） | 建立者、Admin |
 | POST | `/api/v1/events/{id}/orders` | 下單並鎖位：`{seat_ids}` 或 `{zone_code, quantity}`；需 Idempotency-Key | Admin、User |
-| GET | `/api/v1/orders` | 我的訂單（Admin 可 `?scope=all`） | Admin、User |
-| GET | `/api/v1/orders/{id}` | 訂單詳情與狀態 | 本人、Admin |
-| POST | `/api/v1/orders/{id}/cancel` | 取消訂單 | 本人、Admin |
-| POST | `/api/v1/orders/{id}/payments` | 建立付款，轉向模擬金流 | 本人 |
-| POST | `/api/v1/payments/callback` | 金流回呼（HMAC 簽章驗證） | 金流服務 |
+| GET | `/api/v1/orders` | 我的訂單（Admin 可 `?scope=all`），新到舊、cursor 分頁 | Admin、User |
+| GET | `/api/v1/orders/{id}` | 訂單詳情、座位、付款紀錄 | 買家本人、Admin |
+| POST | `/api/v1/orders/{id}/cancel` | 取消未付款訂單並釋放座位 | 買家本人、Admin |
+| POST | `/api/v1/orders/{id}/payments` | 向模擬金流發起付款（結果以回呼通知） | 買家本人 |
+| POST | `/api/v1/payments/callback` | 金流回呼（HMAC 簽章驗證，不使用者 token） | 金流服務 |
 | GET | `/api/v1/events/{id}/reports/sales.xlsx?tz=Asia/Taipei` | 銷售 Excel 報表 | Admin、建立者、Viewer |
 | GET | `/api/v1/admin/users` | 使用者列表 | Admin |
 | PATCH | `/api/v1/admin/users/{id}` | 修改角色、啟用狀態 | Admin |
@@ -131,3 +132,10 @@
 | WS | `/ws/events/{id}` | 座位狀態與匯入進度即時推送 | 已登入 |
 | WS | `/ws/admin` | 即時指標與告警 | Admin |
 | GET | `/healthz`、`/readyz` | 存活 / 就緒檢查 | 公開 |
+
+## 10. 付款流程
+
+1. `POST /orders/{id}/payments` → 回 `payment_id`、`pay_url`，狀態 `pending`。同一訂單已有進行中的付款時回傳該筆。
+2. 模擬金流延遲數百毫秒後，以 `POST /api/v1/payments/callback` 通知結果，標頭 `X-Payment-Signature: sha256=<HMAC-SHA256(PAYMENT_CALLBACK_SECRET, 原始 body)>`，並帶原請求的 `X-Request-ID`。
+3. 成功：訂單 `paid`、座位 `sold`。失敗：付款 `failed`，訂單維持 `pending_payment`，可在鎖位期間內再付一次。
+4. 回呼可能重送、遲到：重送回 `{"result": "duplicate"}` 不做事；訂單已逾時或取消後才到的成功回呼回 `{"result": "refund"}`，不動座位，付款標記 `needs_refund`。

@@ -1,6 +1,6 @@
 # 高併發活動搶票與即時監控平台（wiwynn_HCTM）
 
-> 狀態：開發中（Phase 3 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
+> 狀態：開發中（Phase 4 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
 
 ## 專案介紹
 
@@ -128,6 +128,15 @@ curl -s http://localhost:8080/api/v1/auth/me -H "Authorization: Bearer $TOKEN"
 - 同一活動再次上傳內容相同的檔案，回 `200` 與原本的 job，不會重複匯入。
 - 範例檔與完整操作步驟見 [`samples/README.md`](samples/README.md)。
 
+## 購票流程
+
+1. `POST /api/v1/events/{id}/orders`（標頭 `Idempotency-Key`）：指定座位 `{"seat_ids": [...]}` 或由系統配位 `{"zone_code": "A", "quantity": 2}`，每筆 1–4 張、每人每活動最多 4 張。成功即鎖位（預設 10 分鐘，`SEAT_HOLD_SECONDS`）。
+2. `POST /api/v1/orders/{id}/payments`：向模擬金流付款，結果以回呼通知，約 0.5 秒後 `GET /api/v1/orders/{id}` 會看到 `paid`。可帶 `{"outcome": "failure"}` 模擬付款失敗。
+3. 逾時未付款由背景 worker 自動釋放座位；未付款訂單可 `POST /api/v1/orders/{id}/cancel` 取消。
+4. 服務費為票價總和 5%，四捨五入至整數元。
+
+如何保證座位不會賣兩次、限購不會被繞過、重試不會重複下單，見 [`DESIGN.md`](DESIGN.md) Q1–Q3；拿掉保護後測試會失敗的演練見 [`docs/drills/`](docs/drills/README.md)。
+
 ## 執行測試
 
 一行指令執行全部測試（單元、整合、併發），整合測試使用與正式環境相同的 PostgreSQL 16：
@@ -154,6 +163,7 @@ make test          # 等同 ./scripts/test.sh
 | [`samples/`](samples/) | 座位匯入範例檔（CSV、JSON、含錯誤的示範檔）與 curl 操作範例 |
 | [`docs/API_CONVENTIONS.md`](docs/API_CONVENTIONS.md) | API 設計公約與端點清單 |
 | [`docs/architecture.md`](docs/architecture.md) | 系統架構圖、元件與資料流 |
+| [`docs/drills/`](docs/drills/README.md) | 拿掉保護機制的演練 patch 與失敗輸出（Q1.3） |
 | [`.env.example`](.env.example) | 所有可調整參數與說明 |
 | [`docs/adr/`](docs/adr/) | 架構決策紀錄 |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | commit 與分支規範 |

@@ -11,6 +11,10 @@
 | A2 | 所有時間以 UTC 儲存，逾時判斷使用資料庫時鐘 `now()` | 多個 API 副本與 worker 的時鐘可能不一致 | 詳見 Q2.3 |
 | A3 | 金額以整數「元」計算；服務費以 Decimal `ROUND_HALF_UP` 四捨五入 | 需求規定四捨五入至整數元；Python `round()` 是銀行家捨入 | — |
 | A4 | 限購 4 張計算「已付款 + 待付款」的有效票數；取消與過期不計 | 避免以鎖位方式囤票 | — |
+| A14 | 只有未付款的訂單可以取消；已付款訂單不可取消（無退款流程） | 需求只要求「取消訂單」，未定義退款 | 若要支援，需新增退款狀態與模擬金流退款 API |
+| A15 | 付款失敗時訂單維持待付款，買家可在鎖位期間內重新付款 | 單次付款失敗多為暫時性問題，不應讓買家失去座位 | 鎖位到期仍未付款即釋放 |
+| A16 | 只有買家本人能付款；Admin 可查看與取消任何訂單，但不能代付 | 代付牽涉金流身分 | — |
+| A17 | 配位依排號、座號順序挑選第一批空位，不保證相鄰 | 需求只要求「由系統配位」 | 若需相鄰座位，需改為區段搜尋 |
 | A5 | 活動發布後鎖定區域與票價，不可再匯入座位；草稿期間區域只能新增或改價，不能刪除 | 避免已下單訂單的價格與座位被改動；刪除區域會連帶刪除座位 | 若需發布後加開座位，需新增「加開場次」流程 |
 | A6 | Viewer 可瀏覽活動、座位與所有活動報表，但不可下單 | 依第四節角色定義 | — |
 | A7 | 註冊一律為 User；Admin、Viewer 由 seed 或 Admin 指派 | 避免自行註冊提權 | — |
@@ -25,15 +29,92 @@
 
 ### 1.1 指定座位購買的完整路徑與保護範圍
 
-TODO(P4)：流程圖 + 「取得保護 / 釋放保護」的檔案與行號；保護機制（`SELECT ... FOR UPDATE` 依 id 排序上鎖、部分唯一索引）與其保證。
+`POST /api/v1/events/{id}/orders`，body `{"seat_ids": [...]}`，標頭 `Idempotency-Key`。行號為撰寫當下的版本。
 
-### 1.2 最可能讓同一座位賣兩次的故障順序
+| 步驟 | 位置 | 做什麼 |
+| --- | --- | --- |
+| 1 | `backend/app/api/routers/orders.py:73` | 驗證 Idempotency-Key |
+| 2 | `orders.py:77` → `app/orders/idempotency.py:83` | 冪等紀錄 `INSERT … ON CONFLICT DO NOTHING`（獨立短交易，立即提交） |
+| 3 | `orders.py:82` → `app/orders/service.py:84` `place_order` | **開始主交易**（同一個 session，尚未提交） |
+| 4 | `service.py:95–106` | 讀活動：須為已發布，且以**資料庫時鐘**判斷在開賣時間內 |
+| 5 | `service.py:108–130` | **取得限購保護**：`pg_advisory_xact_lock(使用者, 活動)` 後計算已持有張數（見 Q3.2） |
+| 6 | **`service.py:132–142`** | **取得座位保護**：`SELECT … WHERE id = ANY(:ids) ORDER BY s.id FOR UPDATE OF s` |
+| 7 | `service.py:153` | 在**已鎖住的最新版本**上檢查 `status = 'available'`，否則 409 `SEAT_UNAVAILABLE` |
+| 8 | `service.py:182–210` | 計價；`INSERT orders`；`INSERT order_items`（受部分唯一索引約束） |
+| 9 | `service.py:214` | `UPDATE seats SET status='held' … WHERE status='available'` |
+| 10 | `service.py:218` → `app/realtime/changes.py:34` | `UPDATE events SET last_seq = last_seq + 1`（取得活動列鎖，最後才取）、寫 `seat_events` 與 `outbox` |
+| 11 | `orders.py:85` | 冪等紀錄改為 completed 並存回應（同一交易，且需 owner token 仍相符） |
+| 12 | **`orders.py:86`** | **`COMMIT`：釋放所有保護**（列鎖、advisory lock、活動列鎖） |
 
-TODO(P4)：逐步時間線（候選：付款回呼遲到，逾時 worker 已釋放座位並被他人購買），說明擋得住或擋不住。
+**保護機制與保證（三層，任一層單獨存在都能防止重複售出）**：
+
+1. **列鎖**（步驟 6–7）：同一座位的購買者在 `FOR UPDATE` 排隊；後到者取得鎖時讀到的是先到者已提交的 `held`，因而得到 409。依座位 id 排序上鎖，兩人要搶重疊的座位組合時不會互相死鎖。
+2. **條件式狀態轉換**：所有座位與訂單的狀態變更都帶「預期舊狀態」（例如 `WHERE status='available'`、`WHERE status='pending_payment'`），影響 0 列代表別人先做了。
+3. **部分唯一索引** `order_items_active_seat_uq ON order_items (seat_id) WHERE is_active`（`backend/alembic/versions/0001_initial_schema.py:147`）：資料庫層級保證「一個座位最多只在一筆有效訂單中」。即使前兩層的程式有 bug，第二筆也會因違反約束而失敗，轉成 409。
+
+**保證的內容**：任何時刻，一個座位至多屬於一筆 `pending_payment` 或 `paid` 的訂單，座位狀態與訂單狀態一致（壓測後的一致性檢查即驗證這兩點）。**不保證**的內容：請求公平性（先到不一定先得，取決於誰先取得列鎖）。
+
+### 1.2 最可能讓同一座位被賣兩次的故障順序
+
+**情境：付款回呼遲到，座位已被逾時釋放並轉售。**
+
+| 時間 | 事件 | 資料庫狀態 |
+| --- | --- | --- |
+| t0 | 甲下單，座位 S `held`，訂單 A `pending_payment`，`hold_expires_at = t0 + 10 分` | S→A |
+| t0+9:50 | 甲在金流頁付款成功；金流服務排程回呼，但我方 API 剛好重啟，回呼逾時 | 不變 |
+| t0+10:00 | 逾時 worker：`UPDATE orders … WHERE status='pending_payment' AND hold_expires_at <= now()` → A 變 `expired`，S 變 `available`，`order_items.is_active=false` | S 無主 |
+| t0+10:01 | 乙買下 S → 訂單 B，S `held` | S→B |
+| t0+10:05 | 金流重試成功送達甲的回呼 | ？ |
+
+若實作是「收到成功就把訂單設為 paid、座位設為 sold」，S 就會同時屬於 A 與 B：**賣兩次**。
+
+**本系統為何擋得住**（`service.py:352`）：付款成功的處理是 `UPDATE orders SET status='paid' WHERE id = A AND status = 'pending_payment'`。A 已是 `expired`，影響 0 列，於是只把該筆付款標成 `needs_refund = true`，**不碰座位**。座位只會跟著「仍在 pending 的訂單」走。若回呼與逾時 worker **同時**執行，兩者都要更新 A 這一列，PostgreSQL 的列鎖讓它們排隊：先提交者勝，後者看到新狀態而不動作。測試：`test_late_success_after_expiry_never_sells_the_seat`、`test_payment_and_expiry_racing_agree_on_one_outcome`。
+
+**擋不住的部分**：甲已被扣款卻沒有座位。系統只標記 `needs_refund`，**退款流程尚未實作**，需人工處理（列於 README「已知問題」，監控會統計此數字）。這是刻意的取捨：在「賣兩次」與「需要退款」之間，選擇後者。
+
+其他可能的故障順序及結果：
+- worker 在逾時交易中途被 `kill -9`：交易未提交，全部回滾，下一輪重新處理。
+- 同一請求重送：由 Idempotency-Key 擋下（Q3.1）。
+- 兩個 worker 同時跑逾時：`SKIP LOCKED` 加上條件式更新（Q2.4）。
 
 ### 1.3 併發測試與「把保護拿掉」的失敗輸出
 
-TODO(P4)：測試程式碼；移除唯一索引、移除 `FOR UPDATE`、改成先讀後寫三種版本的失敗輸出。
+測試（`backend/tests/test_orders_concurrency.py`）：30 位使用者同時搶同一個座位，必須**恰好 1 人成功**；另有重疊座位組合、區域配位、限購等併發測試。每個測試最後都執行 `assert_consistent`（沒有座位在兩筆有效訂單中、座位與訂單狀態一致、每人不超過 4 張）。
+
+```python
+async def test_30_buyers_racing_for_one_seat_exactly_one_wins(arena, db):
+    c, setup = arena
+    event_id, seats = await setup({"A": (1000, 5)}, buyers=30)
+    heads = await _tokens(c, 30)
+    seat = seats["A"][0]
+    results = await asyncio.gather(*(order(c, h, event_id, {"seat_ids": [seat]}) for h in heads))
+    codes = [r.status_code for r in results]
+    assert codes.count(201) == 1, codes
+    assert codes.count(409) == 29
+    await assert_consistent(db, event_id)
+```
+
+**實際把保護拿掉**：四個可重現的 patch 與完整說明見 [`docs/drills/`](docs/drills/README.md)。
+
+| 演練 | 拿掉什麼 | 結果 |
+| --- | --- | --- |
+| 1 | 只拿掉 `FOR UPDATE`（先讀後寫） | 測試**仍通過**：部分唯一索引擋下了第二筆。證明是多層防護。 |
+| 2 | `FOR UPDATE` **加上**唯一索引 | **30 人全部買到同一座位** |
+| 3 | 限購的 advisory lock | 同一人買到 6 張；12 筆 1 張訂單全部成功 |
+| 4 | 配位改在應用程式記憶體挑選 | 40 人只有 1 人成功，48 個空位賣不出去 |
+
+演練 2 的失敗輸出：
+
+```text
+_____________ test_30_buyers_racing_for_one_seat_exactly_one_wins ______________
+>       assert codes.count(201) == 1, codes
+E       AssertionError: [201, 201, 201, 201, 201, 201, ...]
+E       assert 30 == 1
+tests/test_orders_concurrency.py:73: AssertionError
+FAILED tests/test_orders_concurrency.py::test_30_buyers_racing_for_one_seat_exactly_one_wins
+E       assert 109 == 8
+FAILED tests/test_orders_concurrency.py::test_overlapping_seat_sets_never_double_sell_or_deadlock
+```
 
 ## 2. Q2 部分失敗後的狀態收斂
 
@@ -47,25 +128,105 @@ TODO(P9)：實際演練紀錄、收斂時間、是否需要人工介入。
 
 ### 2.3 鎖位逾時使用哪一個時鐘、如何不 sleep 測試
 
-TODO(P4)。
+**使用資料庫（PostgreSQL）的時鐘。** 下單時寫入 `hold_expires_at = now() + make_interval(secs => SEAT_HOLD_SECONDS)`（`service.py:185`），逾時判斷是 `WHERE hold_expires_at <= now()`（`service.py` `expire_holds`），開賣時間判斷 `sale_start_at <= now() AND now() < sale_end_at` 也一樣。
+
+**理由**：
+- 寫入期限與判斷期限的是**同一個時鐘**。多個 API 副本與 worker 各自的系統時間可能不同（容器、VM 的時鐘漂移），若由應用程式計算，一台快 30 秒的 worker 就會提早 30 秒釋放別人仍在付款的座位。
+- 資料庫只有一個，所有程序對「現在」的判斷一致。
+- 代價：每次判斷都在 SQL 內完成，無法在應用程式層「取得現在時間再決定」。對本系統的規則而言這反而更簡單。
+
+**如何不 sleep 就測試逾時**：因為判斷在資料庫內，測試直接把資料的期限改到過去，不必等待真實時間，也不必替換應用程式的時鐘：
+
+```python
+await db.execute("UPDATE orders SET hold_expires_at = now() - interval '1 second' WHERE id=$1", oid)
+assert await service.expire_holds() == 1
+```
+
+（`test_expiry_releases_seats_without_sleeping`；同一做法也用於匯入 job 的心跳逾時。）
+
+**時鐘不一致的情境**：`test_app_clock_skew_does_not_change_expiry` 把 worker 程序的 `datetime.now()` 調快 1 小時後執行逾時任務，結果**沒有任何訂單被提早釋放**，證明規則完全不依賴應用程式時鐘。另外，`expire_holds` 每秒執行一次，這個間隔只影響「逾時後多久釋放」（最多約 1 秒），不影響「是否逾時」的判斷。
 
 ### 2.4 同一筆逾時工作被兩個 worker 同時執行
 
-TODO(P4)：指出關鍵的那一行。
+**結果仍正確**：每筆訂單只會被逾時一次，座位只釋放一次，座位事件只產生一次。
+
+關鍵在 `backend/app/orders/service.py` 的 `expire_holds`：
+
+```sql
+WITH due AS (
+    SELECT id FROM orders
+    WHERE status = 'pending_payment' AND hold_expires_at <= now()
+    ORDER BY hold_expires_at
+    LIMIT :batch
+    FOR UPDATE SKIP LOCKED)                                     -- 第 271 行
+UPDATE orders o SET status = 'expired', ...
+FROM due
+WHERE o.id = due.id AND o.status = 'pending_payment'           -- 第 275 行（讓它正確的那一行）
+RETURNING o.id
+```
+
+- 第 271 行：兩個 worker 同時掃描時，A 已鎖住的列 B 會**略過**而不是等待，兩者自然分到不同的訂單。
+- **第 275 行是讓它正確的那一行**：即使沒有 `SKIP LOCKED`（例如 B 在 A 提交後才讀到同一列），條件 `status = 'pending_payment'` 也讓第二次更新影響 0 列。後續的座位釋放只處理 `RETURNING` 回來的訂單，所以不會重複釋放。
+- 釋放座位同樣是條件式更新：`UPDATE seats … WHERE order_id = ANY(:ids) AND status = 'held'`。
+
+測試：`test_two_expiry_workers_release_each_order_once`。4 個逾時任務同時處理 20 筆到期訂單，結果恰好 20 筆 `expired`、20 筆座位釋放事件。
 
 ## 3. Q3 重試、冪等與限購
 
 ### 3.1 相同 Idempotency-Key 重送的三種情況
 
-TODO(P4)：已成功 / 處理中 / 內容不同，各回傳什麼、為什麼（初版規則見 `docs/API_CONVENTIONS.md` §7）。
+實作：`backend/app/orders/idempotency.py`。紀錄以 `(user_id, key)` 唯一，同時存請求內容的雜湊（方法、路徑、canonical JSON body）。
 
-### 3.2 兩個不同 key 同時配位、合計超過 4 張
+| 情況 | 回傳 | 理由 |
+| --- | --- | --- |
+| **第一次已成功** | 原本的 **201 與完全相同的訂單內容**，加標頭 `Idempotent-Replayed: true` | 用戶端逾時不代表請求失敗。回放原結果，用戶端可以安全重試，不會產生第二張訂單。冪等紀錄與訂單**在同一個交易提交**（`orders.py:85–86`），所以「訂單成立了但紀錄沒寫到」不會發生。若第一次是業務失敗（例如 409 座位已被買走），也回放同一個失敗。 |
+| **第一次仍在處理中** | **409 `IDEMPOTENCY_IN_PROGRESS`** 加 `Retry-After: 1` | 不能平行再執行一次（會重複下單），也不能等待（佔住連線）。告訴用戶端稍後再試，屆時就會拿到第一種情況的結果。若原請求已當機（`kill -9`），紀錄的租約 `locked_until`（30 秒）過期後，重試會接手處理。接手時發出新的 owner token；原請求若其實只是很慢，它在提交前檢查 token 不符就回滾（`idempotency.py:145`），不會兩邊都成立。 |
+| **相同 key、內容不同** | **422 `IDEMPOTENCY_KEY_REUSED`** | 這幾乎一定是用戶端的 bug（重用了 key）。回放舊結果會讓用戶端誤以為新請求成功；執行新請求又違反「同 key 同結果」。所以明確拒絕。 |
 
-TODO(P4)：限購檢查與寫入的原子操作位置；若不是原子會發生什麼。
+另外：沒帶 key 回 428。非預期錯誤（5xx）會刪除紀錄，讓用戶端可以直接重試。紀錄保留 24 小時（`IDEMPOTENCY_TTL_HOURS`）。
 
-### 3.3 配位在資料庫內挑選，還是在應用程式記憶體挑選
+測試：`backend/tests/test_idempotency.py`（三種情況各一個測試，另有當機接手、慢請求不得提交、10 個併發重試只產生 1 張訂單）。
 
-TODO(P4)：選擇、會暴露問題的並行情境、測試。
+### 3.2 同一使用者同時以兩個不同的 key 配位，合計超過 4 張
+
+**是，限購檢查與寫入在同一個原子操作內。** 位置：`backend/app/orders/service.py:108–130`（檢查）與 `:185`（INSERT），兩者在同一個資料庫交易裡，並由交易層級的 advisory lock 序列化：
+
+```python
+await session.execute(
+    text("SELECT pg_advisory_xact_lock(hashtext('quota'), hashtext(:k))"),
+    {"k": f"{principal.id}:{event_id}"},
+)
+held = ...  # SELECT sum(quantity) ... status IN ('pending_payment', 'paid')
+if held + n > limit: raise 409 PURCHASE_LIMIT_EXCEEDED
+... INSERT INTO orders ...
+# 鎖在 COMMIT 時自動釋放
+```
+
+兩個請求（key 不同，冪等機制不會攔）同時到達時，第二個請求在 advisory lock 排隊，直到第一個提交後才計算，因此看得到第一筆的 3 張：3 + 3 > 4，回 409。
+
+**若不是原子操作**（先查再寫，中間沒有鎖）：兩個請求都讀到「目前 0 張」，都通過檢查，都寫入，最後同一人持有 6 張。這不是推論：拿掉這把鎖（[演練 3](docs/drills/README.md)）後，`test_one_user_two_keys_at_once_cannot_exceed_the_limit` 失敗（`assert 20 == 10`），另一個測試中 12 筆 1 張的訂單全部成功。
+
+**為何用 advisory lock 而不是鎖住某一列**：「使用者在此活動已買幾張」沒有一列可鎖（第一次購買前不存在任何訂單）。advisory lock 只鎖這位使用者在這個活動的購買，不影響其他人。
+
+### 3.3 配位在資料庫內挑選，還是讀出後在應用程式記憶體挑選
+
+**在資料庫內**（`service.py:172`）：
+
+```sql
+SELECT ... FROM seats
+WHERE event_id = :e AND zone_code = :z AND status = 'available'
+ORDER BY row_label, seat_number, id
+LIMIT :n
+FOR UPDATE OF s SKIP LOCKED
+```
+
+挑選與上鎖是同一個動作；別人正在鎖定的座位直接略過（`SKIP LOCKED`），所以同時配位的人會拿到**不同的**座位，也不會互相等待。
+
+**會暴露問題的並行情境**：同一區**大量使用者同時**要求配位。若改成「讀出空位清單後在記憶體挑前 N 個」，所有人讀到的清單相同，挑中的也是同一批座位。接下來：
+- 沒有其他防護時：同一座位被配給多人，造成超賣；
+- 有唯一索引時：不會超賣，但除了第一人之外全部失敗，明明還有大量空位卻回「座位不足」。
+
+測試：`test_zone_allocation_hands_out_each_seat_once`。40 人各要 2 張、該區 50 個座位，必須恰好 25 人成功、50 個座位全部配出。改成在記憶體挑選（[演練 4](docs/drills/README.md)）後，結果是 **40 人只有 1 人成功**（`assert 1 == 25`）。
 
 ## 4. Q4 即時推送
 
@@ -206,5 +367,11 @@ TODO(P6)。
 | 列數上限的檢查時機 | CSV 在上傳時計算非空白行數，超過即 422；JSON 由背景 job 檢查 | 兩種格式都在上傳時完整解析 | CSV 計數約 10ms、不需解析；JSON 必須整份解析才知道筆數，在 512MB 的 API 容器內會占用數倍檔案大小的記憶體，故交給 worker。代價是 JSON 超限要等 job 失敗才知道 | `test_csv_over_row_limit_is_rejected_at_upload`、`test_json_over_row_limit_fails_the_job` |
 | 錯誤報告下載 | 以 server-side cursor 每 1,000 筆串流輸出 CSV（含 BOM） | 一次查出全部再回傳 | 10 萬筆錯誤也不會吃滿 API 記憶體 | `test_error_csv_streams_large_reports` |
 | 重複上傳 | `(event_id, file_sha256)` 唯一約束 | 先查再建 | 8 個併發上傳同一檔案只建立 1 個 job | `test_concurrent_uploads_of_the_same_file_create_one_job` |
+
+| 防止超賣 | 列鎖 + 條件式更新 + 部分唯一索引（三層） | 只靠樂觀鎖重試；Redis 分散式鎖；SERIALIZABLE 隔離 | 多層防護讓單一 bug 不致超賣（演練 1 證實）；代價是同一座位的請求在列鎖排隊 | `test_orders_concurrency.py`、`docs/drills/` |
+| 限購的原子性 | 交易層級 advisory lock（使用者 × 活動） | 鎖使用者資料列；SERIALIZABLE | 只序列化同一人在同一活動的購買，不影響他人 | `test_one_user_two_keys_at_once_cannot_exceed_the_limit` |
+| 座位事件順序號 | 在交易**最後**更新 `events.last_seq` | 全域 sequence；不編號 | 同一活動的序號連續且依提交順序，客戶端可用缺號偵測漏事件；代價是同一活動的下單在提交前最後一小段序列化（壓測要觀察的瓶頸） | P5 推播測試 |
+| 冪等紀錄的寫入時機 | 處理前寫 in_progress（立即提交），完成紀錄與訂單同一交易 | 只在完成後寫 | 併發重送能立即看到「處理中」；當機時不會留下「有訂單但沒紀錄」 | `test_idempotency.py` |
+| 付款結果的真實來源 | 金流回呼（HMAC 簽章），條件式更新訂單 | API 同步等待金流結果 | 金流可延遲、重送、亂序；回呼冪等即可正確 | `test_payments.py` |
 
 TODO：各階段新增決策時補列。

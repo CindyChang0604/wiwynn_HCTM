@@ -19,12 +19,14 @@ TODO：若之後使用其他工具（如 GitHub Copilot、ChatGPT），在此補
 | 2 | P1 / `proxy/nginx.conf` | upstream 只寫 `server api:8000;` 並搭配 `worker_processes auto`，宣稱 Nginx 會在 API 副本間輪流分配 | 每個 Nginx worker 各自維護輪詢位置；低流量時每個新連線落在不同 worker，而每個 worker 第一次都選第一台，結果請求全部打到同一個副本，多副本行為無從驗證 | 一鍵啟動後連打 4 次 `/healthz`，回傳的 `instance` 全部相同 | upstream 加上 `zone api_backend 64k;`，讓所有 worker 共用輪詢狀態；再次連打確認 `instance` 交替出現 | 於提交前修正（同 Phase 1 infra commit） |
 | 3 | P2 / `backend/app/auth/service.py` `update_user` | 為了「不可移除最後一位 Admin」，先 `SELECT ... FOR UPDATE` 鎖住目標使用者，**之後**才取得 advisory lock 再計算 Admin 人數 | 兩位 Admin 同時互相降級時死結：A 的交易鎖住 B 的資料列，B 的交易鎖住 A 的資料列並持有 advisory lock；B 寫稽核紀錄時外鍵檢查要對 A（actor）取得共享鎖而被擋，A 又在等 advisory lock。PostgreSQL 回報 `deadlock detected`，API 回 500 | 自己寫的併發測試 `test_two_admins_demoting_each_other_at_once_leaves_one_admin` 第一次執行就失敗，錯誤訊息明確指出兩個程序互等 | 把 advisory lock 移到交易**最開頭**、任何資料列鎖之前；並在鎖內再確認操作者仍是 Admin。重跑該測試 50 次全部通過 | 於提交前修正（同 Phase 2 auth commit） |
 | 4 | P3 / `backend/app/events/service.py` `list_events` | keyset 分頁把 cursor 內的時間字串直接以 `CAST(:after_v AS timestamptz)` 傳給 SQL | asyncpg 依 CAST 推斷參數型別為 timestamptz，要求傳入 Python `datetime`，收到字串就拋 `DataError`；結果只要翻到第二頁就回 500 | `test_paging_while_events_are_created_has_no_duplicates_or_gaps` 在取第二頁時失敗 | 解碼 cursor 時先 `datetime.fromisoformat()` 轉型，格式不符回 422 `INVALID_CURSOR`；移除 SQL 端的 CAST | 於提交前修正（同 Phase 3 events commit） |
+| 5 | P4 / `services/payment-mock/app.py` 付款頁 `GET /pay/{payment_id}` | 把網址中的 `payment_id` 直接以 f-string 放進回傳的 HTML | 反射型 XSS：`/pay/<script>…</script>` 會在瀏覽器執行任意腳本 | 自我審查「哪些輸出來自使用者輸入」時發現（尚未被測試覆蓋） | 以 `html.escape()` 處理所有放進 HTML 的值 | 於提交前修正（同 Phase 4 payment-mock commit） |
+| 6 | P4 / `backend/app/worker/main.py` | AI 以「搜尋字串後替換」的方式把鎖位逾時任務 `expire_holds` 加進 worker 的任務清單，但搜尋的原文已被格式化工具改成單行，替換**靜默未生效**；接著 lint 的自動修正把變成「未使用」的 import 刪掉 | 逾時任務從未註冊：所有測試都直接呼叫 `expire_holds()` 所以全數通過（273 passed），但實際部署時**未付款的座位永遠不會釋放** | 同步檔案前比對使用者端的差異時，發現 `worker/main.py` 不在變更清單中；再以三個獨立程序（API、worker、模擬金流）跑端對端流程確認 | 補上任務註冊；新增 `tests/test_worker.py` 檢查任務清單本身（之後漏註冊會直接失敗）；端對端流程確認訂單在鎖位 3 秒後由 worker 釋放。此後每次以腳本修改檔案都先 `assert` 錨點存在 | 於提交前修正（同 Phase 4 worker commit） |
 
 ### 預先列出的高風險觀察點
 
 開發時特別檢查 AI 是否寫出以下常見錯誤，一旦出現即記入上表：
 
-- 用 Python `round()` 計算服務費（銀行家捨入，50.5 會變 50）。
+- 用 Python `round()` 計算服務費（銀行家捨入，50.5 會變 50）。→ 已以 `Decimal` + `ROUND_HALF_UP` 實作，並以 `test_python_round_would_be_wrong_here` 記錄差異。
 - 限購以「先 SELECT 計數、再 INSERT」實作，兩者不在同一個原子操作內。
 - 列表分頁使用 OFFSET，資料持續寫入時會重複或遺漏。
 - 鎖位逾時用應用程式的 `datetime.now()` 判斷，而非資料庫時鐘。
@@ -32,6 +34,11 @@ TODO：若之後使用其他工具（如 GitHub Copilot、ChatGPT），在此補
 - Excel 匯出一次把所有訂單載入記憶體。
 - 配位先把空位讀進記憶體再挑選，未在資料庫內鎖定。
 - 冪等紀錄在處理完成後才寫入，導致並行重送時重複執行。
+
+### 從錯誤案例學到的檢查習慣
+
+- 「測試全過」不等於「系統會動」：測試直接呼叫函式時，函式**有沒有被接上**（路由、排程、設定）需要另外驗證。
+- 修改後一律以端對端流程（真實程序、真實 HTTP）走一次關鍵路徑。
 
 ## 3. 心得
 
