@@ -16,6 +16,10 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
 os.environ["DB_NULL_POOL"] = "true"
 os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("JWT_SECRET", "test-secret")
+# Cheap password hashing in tests only: every test logs users in, and
+# production-strength argon2 would dominate the run time.
+os.environ.setdefault("PASSWORD_HASH_MEMORY_KIB", "1024")
+os.environ.setdefault("PASSWORD_HASH_TIME_COST", "1")
 
 import asyncpg  # noqa: E402
 import httpx  # noqa: E402
