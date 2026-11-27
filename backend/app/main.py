@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api.routers import admin_users, auth, health
+from app.api.routers import admin_users, auth, events, health, imports
 from app.core.db import dispose_engine, get_engine
 from app.core.errors import install_error_handlers
 from app.core.logging import setup_logging
@@ -48,6 +48,8 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(admin_users.router, prefix=API_PREFIX)
+    app.include_router(events.router, prefix=API_PREFIX)
+    app.include_router(imports.router, prefix=API_PREFIX)
     return app
 
 

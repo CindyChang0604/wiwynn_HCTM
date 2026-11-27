@@ -1,0 +1,108 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+EventStatus = Literal["draft", "published"]
+SortKey = Literal["sale_start_at", "-sale_start_at", "created_at", "-created_at", "title", "-title"]
+
+
+class ZoneIn(BaseModel):
+    zone_code: str = Field(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9_-]+$")
+    name: str = Field("", max_length=100)
+    price: int = Field(ge=0, le=1_000_000, description="Ticket price in TWD (whole dollars).")
+
+
+class ZoneOut(BaseModel):
+    zone_code: str
+    name: str
+    price: int
+
+
+class EventCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field("", max_length=5000)
+    category: str = Field(min_length=1, max_length=50)
+    venue: str = Field(min_length=1, max_length=200)
+    sale_start_at: datetime
+    sale_end_at: datetime
+    zones: list[ZoneIn] = Field(min_length=1, max_length=50)
+
+    @field_validator("sale_start_at", "sale_end_at")
+    @classmethod
+    def _aware(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("must include a timezone, e.g. 2026-12-01T12:00:00Z")
+        return v
+
+    @model_validator(mode="after")
+    def _check(self) -> "EventCreate":
+        if self.sale_end_at <= self.sale_start_at:
+            raise ValueError("sale_end_at must be later than sale_start_at")
+        codes = [z.zone_code for z in self.zones]
+        if len(codes) != len(set(codes)):
+            raise ValueError("zone_code values must be unique")
+        return self
+
+
+class EventPatch(BaseModel):
+    """Partial update. Zones are upserted by zone_code (never deleted) and only
+    while the event is a draft; see DESIGN.md assumption A5."""
+
+    title: str | None = Field(None, min_length=1, max_length=200)
+    description: str | None = Field(None, max_length=5000)
+    category: str | None = Field(None, min_length=1, max_length=50)
+    venue: str | None = Field(None, min_length=1, max_length=200)
+    sale_start_at: datetime | None = None
+    sale_end_at: datetime | None = None
+    zones: list[ZoneIn] | None = Field(None, min_length=1, max_length=50)
+
+    @field_validator("sale_start_at", "sale_end_at")
+    @classmethod
+    def _aware(cls, v: datetime | None) -> datetime | None:
+        if v is not None and v.tzinfo is None:
+            raise ValueError("must include a timezone, e.g. 2026-12-01T12:00:00Z")
+        return v
+
+    @model_validator(mode="after")
+    def _check(self) -> "EventPatch":
+        if self.zones:
+            codes = [z.zone_code for z in self.zones]
+            if len(codes) != len(set(codes)):
+                raise ValueError("zone_code values must be unique")
+        return self
+
+
+class EventOut(BaseModel):
+    id: int
+    owner_id: int
+    title: str
+    description: str
+    category: str
+    venue: str
+    sale_start_at: datetime
+    sale_end_at: datetime
+    status: EventStatus
+    version: int = Field(description="Send back in If-Match when updating or deleting.")
+    published_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    seat_count: int
+    zones: list[ZoneOut]
+
+
+class SeatOut(BaseModel):
+    id: int
+    zone_code: str
+    row_label: str
+    seat_number: int
+    status: Literal["available", "held", "sold"]
+
+
+class SeatMapOut(BaseModel):
+    event_id: int
+    seq: int = Field(
+        description="Per-event sequence of the last seat change included in this snapshot."
+    )
+    zones: list[ZoneOut]
+    seats: list[SeatOut]
