@@ -18,6 +18,8 @@ from app.core.db import dispose_engine, get_engine
 from app.core.logging import setup_logging
 from app.core.redis import close_redis
 from app.imports.worker import run_import_jobs
+from app.orders.idempotency import purge_expired
+from app.orders.service import expire_holds
 
 log = logging.getLogger("worker")
 
@@ -37,6 +39,10 @@ async def _heartbeat() -> None:
 TASKS: list[PeriodicTask] = [
     PeriodicTask("heartbeat", 30.0, _heartbeat),
     PeriodicTask("seat-imports", get_settings().worker_poll_interval_ms / 1000, run_import_jobs),
+    # Expiry is judged by the database clock; this interval only bounds how
+    # long an expired hold can linger before its seats are released.
+    PeriodicTask("expire-holds", 1.0, expire_holds),
+    PeriodicTask("purge-idempotency-keys", 3600.0, purge_expired),
 ]
 
 
