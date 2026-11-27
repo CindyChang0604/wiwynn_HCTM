@@ -18,6 +18,7 @@ from app.core.db import dispose_engine, get_engine
 from app.core.logging import setup_logging
 from app.core.redis import close_redis
 from app.imports.worker import run_import_jobs
+from app.monitoring import runtime
 from app.orders.idempotency import purge_expired
 from app.orders.service import expire_holds
 from app.payments.reconcile import reconcile_payments
@@ -66,13 +67,15 @@ async def _loop(task: PeriodicTask, stop: asyncio.Event) -> None:
 
 async def main() -> None:
     setup_logging("worker")
+    runtime.install("worker")
     get_engine()
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     log.info("worker starting with tasks: %s", [t.name for t in TASKS])
-    await asyncio.gather(*(_loop(t, stop) for t in TASKS))
+    # Metrics and log flushing run beside the tasks and drain on shutdown.
+    await asyncio.gather(*(_loop(t, stop) for t in TASKS), runtime.run(stop))
     await close_redis()
     await dispose_engine()
     log.info("worker stopped")

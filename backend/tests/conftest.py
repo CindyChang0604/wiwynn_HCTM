@@ -81,6 +81,9 @@ async def clean_db(tables: list[str]):
 
     await close_redis()
     await dispose_engine()
+    from app.monitoring import runtime
+
+    runtime.reset()  # metrics/log singletons hold loop-bound state
 
 
 @pytest.fixture

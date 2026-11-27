@@ -98,6 +98,7 @@ class RequestContextMiddleware:
                         "route": path,
                         "status": status,
                         "duration_ms": round(duration * 1000, 2),
+                        "user_id": scope.get("state", {}).get("user_id"),
                     }
                 },
             )

@@ -21,6 +21,7 @@ from sqlalchemy import text
 
 from app.core.db import get_sessionmaker
 from app.core.redis import get_redis
+from app.monitoring import runtime
 
 log = logging.getLogger("relay")
 
@@ -67,6 +68,7 @@ async def relay_once() -> int:
             {"ids": published},
         )
         await session.commit()
+        runtime.incr("outbox_published", len(published))
         return len(published)
 
 

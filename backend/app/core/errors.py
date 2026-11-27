@@ -93,6 +93,9 @@ def problem_response(
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
+        from app.monitoring import runtime  # business counter, e.g. error:SEAT_UNAVAILABLE
+
+        runtime.incr(f"error:{exc.code}")
         return problem_response(
             exc.status, exc.code, exc.title, exc.detail, exc.errors, exc.headers
         )

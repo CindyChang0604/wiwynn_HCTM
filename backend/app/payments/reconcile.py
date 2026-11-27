@@ -29,6 +29,7 @@ from sqlalchemy import text
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.errors import AppError
+from app.monitoring import runtime
 from app.orders.service import apply_payment_result
 from app.payments import provider
 
@@ -57,6 +58,7 @@ async def reconcile_payments() -> dict[str, int]:
     for row in rows:
         outcome = await _reconcile_one(row.provider_payment_id, row.order_id, row.old)
         counts[outcome] = counts.get(outcome, 0) + 1
+        runtime.incr(f"reconcile_{outcome}")
     if rows:
         log.info("payment reconciliation: %s", counts)
     return counts

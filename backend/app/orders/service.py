@@ -30,6 +30,7 @@ from app.auth.service import Principal
 from app.core.config import get_settings
 from app.core.context import get_request_id
 from app.core.errors import AppError
+from app.monitoring import runtime
 from app.orders.pricing import totals
 from app.realtime.changes import record_seat_changes
 from app.schemas.orders import OrderCreate
@@ -284,6 +285,7 @@ async def expire_holds(batch: int = 500) -> int:
         await session.commit()
     if expired:
         log.info("expired %s unpaid order(s)", len(expired))
+    runtime.incr("holds_expired", len(expired))
     return len(expired)
 
 

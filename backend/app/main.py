@@ -1,5 +1,6 @@
 """FastAPI application entry point."""
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -10,6 +11,7 @@ from app.core.errors import install_error_handlers
 from app.core.logging import setup_logging
 from app.core.middleware import RequestContextMiddleware
 from app.core.redis import close_redis
+from app.monitoring import runtime
 from app.payments.provider import close_client
 
 API_PREFIX = "/api/v1"
@@ -28,14 +30,25 @@ Conventions: see `docs/API_CONVENTIONS.md` in the repository.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_logging("api")
+    runtime.install("api")
+    runtime.metrics().register_gauge("ws_connections", lambda: _ws_connections(app))
     get_engine()
+    stop = asyncio.Event()
+    monitor = asyncio.create_task(runtime.run(stop), name="monitoring")
     yield
+    stop.set()
+    await monitor
     hub = getattr(app.state, "hub", None)
     if hub is not None:
         await hub.stop()
     await close_redis()
     await close_client()
     await dispose_engine()
+
+
+def _ws_connections(app: FastAPI) -> int:
+    hub = getattr(app.state, "hub", None)
+    return hub.connection_count if hub is not None else 0
 
 
 def create_app() -> FastAPI:

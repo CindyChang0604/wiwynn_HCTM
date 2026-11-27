@@ -19,6 +19,7 @@ from app.core.pagination import (
     encode_cursor,
     fingerprint,
 )
+from app.monitoring import runtime
 from app.orders import idempotency, service
 from app.orders.idempotency import Replay
 from app.payments import provider
@@ -101,6 +102,8 @@ async def create_order(
         await session.rollback()
         await idempotency.release(claim)  # unexpected: let the client retry
         raise
+    runtime.incr("orders_created")
+    runtime.incr("tickets_held", body.count)
     return JSONResponse(
         payload, status_code=201, headers={"Location": f"/api/v1/orders/{order_id}"}
     )
@@ -215,4 +218,5 @@ async def payment_callback(
     outcome = await service.apply_payment_result(
         session, cb.payment_id, cb.order_id, cb.status == "succeeded", cb.amount
     )
+    runtime.incr(f"payment_{outcome}")  # paid / failed / duplicate / refund
     return {"result": outcome}
