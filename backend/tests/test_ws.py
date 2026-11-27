@@ -6,97 +6,24 @@ stand in for two API replicas sharing one Redis.
 """
 
 import asyncio
-import contextlib
 import json
 
 import pytest
 import uvicorn
 from redis.asyncio import Redis
 from websockets.asyncio.client import connect
-from websockets.exceptions import ConnectionClosed
 
 from app.core.config import get_settings
 from app.main import create_app
 from app.realtime import relay
 from app.realtime.hub import Connection, Hub
-from tests.ordering import on_sale_event, order
-
-
-@pytest.fixture
-async def servers():
-    """Start N real API replicas on free ports; returns their ws:// base URLs."""
-    running: list[tuple[uvicorn.Server, asyncio.Task]] = []
-
-    async def start(n: int = 1) -> list[str]:
-        urls = []
-        for _ in range(n):
-            cfg = uvicorn.Config(create_app(), host="127.0.0.1", port=0, log_level="warning")
-            server = uvicorn.Server(cfg)
-            server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
-            task = asyncio.create_task(server.serve())
-            for _ in range(500):
-                if server.started:
-                    break
-                await asyncio.sleep(0.01)
-            running.append((server, task))
-            urls.append(f"ws://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}")
-        return urls
-
-    yield start
-    for server, _ in running:
-        server.should_exit = True
-    for _, task in running:
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(task, 10)
-
-
-@pytest.fixture
-def fast_heartbeat():
-    s = get_settings()
-    old = s.ws_heartbeat_seconds
-    s.ws_heartbeat_seconds = 0.2
-    yield
-    s.ws_heartbeat_seconds = old
+from tests.ordering import order
+from tests.wsutil import close_code, make_shop, recv, recv_type, tok
 
 
 @pytest.fixture
 async def shop(db, make_user, login):
-    owner = await make_user("owner@x.com")
-    await make_user("buyer@x.com")
-    await make_user("viewer@x.com", role="viewer")
-    event_id, seats = await on_sale_event(db, owner, {"A": (100, 20)})
-    return {
-        "event": event_id,
-        "seats": seats["A"],
-        "buyer": await login("buyer@x.com"),
-        "viewer": await login("viewer@x.com"),
-        "owner": await login("owner@x.com"),
-    }
-
-
-def tok(headers: dict) -> str:
-    return headers["Authorization"].removeprefix("Bearer ")
-
-
-async def recv(ws, wait_s: float = 3.0) -> dict:
-    return json.loads(await asyncio.wait_for(ws.recv(), wait_s))
-
-
-async def recv_type(ws, kind: str, wait_s: float = 3.0) -> dict:
-    """Next message of one type (skips heartbeats etc.)."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + wait_s
-    while True:
-        msg = await recv(ws, max(0.01, deadline - loop.time()))
-        if msg["type"] == kind:
-            return msg
-
-
-async def close_code(ws, wait_s: float = 3.0) -> int:
-    with pytest.raises(ConnectionClosed) as exc:
-        while True:
-            await asyncio.wait_for(ws.recv(), wait_s)
-    return exc.value.rcvd.code
+    return await make_shop(db, make_user, login)
 
 
 # ------------------------------------------------------------------ handshake

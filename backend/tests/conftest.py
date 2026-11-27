@@ -139,3 +139,48 @@ def login(client):
         return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
     return _login
+
+
+# ----------------------------------------------------------- real servers (WS)
+@pytest.fixture
+async def servers():
+    """Start N real uvicorn API replicas in this event loop; returns ws:// base URLs.
+
+    httpx cannot speak WebSocket, so WebSocket tests talk to real servers.
+    """
+    import contextlib
+
+    import uvicorn
+
+    running: list = []
+
+    async def start(n: int = 1) -> list[str]:
+        urls = []
+        for _ in range(n):
+            cfg = uvicorn.Config(create_app(), host="127.0.0.1", port=0, log_level="warning")
+            server = uvicorn.Server(cfg)
+            server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+            task = asyncio.create_task(server.serve())
+            for _ in range(500):
+                if server.started:
+                    break
+                await asyncio.sleep(0.01)
+            running.append((server, task))
+            urls.append(f"ws://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}")
+        return urls
+
+    yield start
+    for server, _ in running:
+        server.should_exit = True
+    for _, task in running:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(task, 10)
+
+
+@pytest.fixture
+def fast_heartbeat():
+    s = get_settings()
+    old = s.ws_heartbeat_seconds
+    s.ws_heartbeat_seconds = 0.2
+    yield
+    s.ws_heartbeat_seconds = old
