@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import ensure_owner_or_admin
 from app.auth.service import Principal
 from app.core.config import get_settings
+from app.core.context import get_request_id
 from app.core.db import get_sessionmaker
 from app.core.errors import AppError
 from app.imports.parser import detect_format, estimate_rows
@@ -97,13 +98,15 @@ async def create_job(
     row = (
         await session.execute(
             text(f"""INSERT INTO import_jobs
-                       (event_id, created_by, file_sha256, file_name, file_format, mode, total_rows)
-                     VALUES (:e, :u, :sha, :name, :fmt, :mode, :total)
+                       (event_id, created_by, file_sha256, file_name, file_format, mode, total_rows,
+                        request_id)
+                     VALUES (:e, :u, :sha, :name, :fmt, :mode, :total, :rid)
                      ON CONFLICT (event_id, file_sha256) DO NOTHING
                      RETURNING {JOB_COLUMNS}"""),
             {
                 "e": event_id,
                 "u": principal.id,
+                "rid": get_request_id(),
                 "sha": sha,
                 "name": filename[:200],
                 "fmt": fmt,

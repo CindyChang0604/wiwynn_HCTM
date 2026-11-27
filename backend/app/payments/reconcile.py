@@ -27,6 +27,7 @@ import logging
 from sqlalchemy import text
 
 from app.core.config import get_settings
+from app.core.context import use_request_id
 from app.core.db import get_sessionmaker
 from app.core.errors import AppError
 from app.monitoring import runtime
@@ -44,7 +45,7 @@ async def reconcile_payments() -> dict[str, int]:
     async with get_sessionmaker()() as session:
         rows = (
             await session.execute(
-                text("""SELECT provider_payment_id, order_id,
+                text("""SELECT provider_payment_id, order_id, request_id,
                                created_at < now() - make_interval(secs => :unknown) AS old
                         FROM payments
                         WHERE status = 'pending'
@@ -56,7 +57,8 @@ async def reconcile_payments() -> dict[str, int]:
         ).all()  # fmt: skip
     counts: dict[str, int] = {}
     for row in rows:
-        outcome = await _reconcile_one(row.provider_payment_id, row.order_id, row.old)
+        with use_request_id(row.request_id):  # the request that started the payment
+            outcome = await _reconcile_one(row.provider_payment_id, row.order_id, row.old)
         counts[outcome] = counts.get(outcome, 0) + 1
         runtime.incr(f"reconcile_{outcome}")
     if rows:

@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.service import Principal
 from app.core.config import get_settings
-from app.core.context import get_request_id
+from app.core.context import get_request_id, use_request_id
 from app.core.errors import AppError
 from app.monitoring import runtime
 from app.orders.pricing import totals
@@ -261,10 +261,9 @@ async def expire_holds(batch: int = 500) -> int:
     from app.core.db import get_sessionmaker
 
     async with get_sessionmaker()() as session:
-        expired = (
-            (
-                await session.execute(
-                    text("""WITH due AS (
+        rows = (
+            await session.execute(
+                text("""WITH due AS (
                             SELECT id FROM orders
                             WHERE status = 'pending_payment' AND hold_expires_at <= now()
                             ORDER BY hold_expires_at
@@ -274,17 +273,16 @@ async def expire_holds(batch: int = 500) -> int:
                         SET status = 'expired', closed_at = now(), updated_at = now()
                         FROM due
                         WHERE o.id = due.id AND o.status = 'pending_payment'
-                        RETURNING o.id"""),
-                    {"batch": batch},
-                )
+                        RETURNING o.id, o.request_id"""),
+                {"batch": batch},
             )
-            .scalars()
-            .all()
-        )
+        ).all()
+        expired = [r.id for r in rows]
         await _release(session, sorted(expired), "expired", "expired")
         await session.commit()
-    if expired:
-        log.info("expired %s unpaid order(s)", len(expired))
+    for r in rows:  # one line per order, under the request id that placed it (F6-02)
+        with use_request_id(r.request_id):
+            log.info("order %s expired: hold ran out before payment; seats released", r.id)
     runtime.incr("holds_expired", len(expired))
     return len(expired)
 

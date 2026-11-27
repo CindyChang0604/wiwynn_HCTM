@@ -23,6 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.context import use_request_id
 from app.core.db import get_sessionmaker
 from app.imports.parser import FileError, RowError, SeatRow, parse_rows
 from app.realtime.relay import publish_transient
@@ -58,7 +59,7 @@ async def claim_next(token: str) -> dict | None:
                             FOR UPDATE SKIP LOCKED
                             LIMIT 1)
                         RETURNING j.id, j.event_id, j.created_by, j.mode, j.file_format,
-                                  j.attempts"""),
+                                  j.attempts, j.request_id"""),
                 {"token": token, "timeout": s.job_heartbeat_timeout_seconds},
             )
         ).first()
@@ -296,11 +297,12 @@ async def run_import_jobs() -> None:
         if job["attempts"] > MAX_ATTEMPTS:
             await _fail_exhausted(job, token, f"gave up after {MAX_ATTEMPTS} attempts")
             continue
-        try:
-            await process(job, token)
-        except Exception:
-            log.exception("import job %s crashed", job["id"])
+        with use_request_id(job["request_id"]):  # the uploader's request id
             try:
-                await _fail_exhausted(job, token, "internal error during import")
+                await process(job, token)
             except Exception:
-                log.exception("could not mark job %s failed; it will be reclaimed", job["id"])
+                log.exception("import job %s crashed", job["id"])
+                try:
+                    await _fail_exhausted(job, token, "internal error during import")
+                except Exception:
+                    log.exception("could not mark job %s failed; it will be reclaimed", job["id"])

@@ -10,10 +10,12 @@ concurrently (row claims use ``FOR UPDATE SKIP LOCKED``; see DESIGN.md Q2.4).
 import asyncio
 import logging
 import signal
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from app.core.config import get_settings
+from app.core.context import use_request_id
 from app.core.db import dispose_engine, get_engine
 from app.core.logging import setup_logging
 from app.core.redis import close_redis
@@ -57,10 +59,13 @@ TASKS: list[PeriodicTask] = [
 
 async def _loop(task: PeriodicTask, stop: asyncio.Event) -> None:
     while not stop.is_set():
-        try:
-            await task.run()
-        except Exception:
-            log.exception("task %s failed", task.name)
+        # Each round gets its own id; tasks that act for a user's request
+        # (imports, expiry, reconciliation) switch to that request's id.
+        with use_request_id(f"{task.name}-{uuid.uuid4().hex[:8]}"):
+            try:
+                await task.run()
+            except Exception:
+                log.exception("task %s failed", task.name)
         try:
             await asyncio.wait_for(stop.wait(), timeout=task.interval_seconds)
         except TimeoutError:
