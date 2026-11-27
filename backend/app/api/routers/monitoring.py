@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.routers.realtime import _authenticate, _receive, _token, get_hub
 from app.auth.deps import AdminOnly
 from app.auth.service import Principal
+from app.core.context import get_request_id
 from app.core.db import get_session, get_sessionmaker
 from app.core.errors import AppError
 from app.monitoring.query import system_metrics
@@ -202,6 +203,16 @@ async def ack_alert(
     principal: Principal = AdminOnly,
     session: AsyncSession = Depends(get_session),
 ):
+    """Idempotent: acknowledging twice keeps the first admin and time. Every
+    first acknowledgement is written to the audit log, like every admin action."""
+    already = (
+        await session.execute(
+            text("SELECT acked_at IS NOT NULL FROM alerts WHERE id = :id FOR UPDATE"),
+            {"id": alert_id},
+        )
+    ).scalar_one_or_none()
+    if already is None:
+        raise AppError(404, "NOT_FOUND", "Alert not found")
     row = (
         await session.execute(
             text(f"""UPDATE alerts SET acked_at = coalesce(acked_at, now()),
@@ -209,9 +220,15 @@ async def ack_alert(
                      WHERE id = :id RETURNING {_ALERT_COLUMNS}"""),
             {"id": alert_id, "me": principal.id},
         )
-    ).first()
-    if row is None:
-        raise AppError(404, "NOT_FOUND", "Alert not found")
+    ).one()
+    if not already:
+        await session.execute(
+            text("""INSERT INTO audit_logs (actor_id, action, target, details, request_id)
+                    VALUES (:me, 'alert.ack', :target, CAST(:d AS jsonb), :rid)"""),
+            {"me": principal.id, "target": f"alert:{alert_id}",
+             "d": json.dumps({"rule": row.rule, "message": row.message}),
+             "rid": get_request_id()},
+        )  # fmt: skip
     await session.commit()
     return dict(row._mapping)
 

@@ -213,8 +213,13 @@ async def test_admins_list_and_acknowledge_alerts(client, admin, db):
     await put_rows(db, requests=100, e5=10)
     await round_()
     (a,) = (await client.get("/api/v1/admin/alerts", headers=admin)).json()
-    r = await client.post(f"/api/v1/admin/alerts/{a['id']}/ack", headers=admin)
+    r = await client.post(f"/api/v1/admin/alerts/{a['id']}/ack",
+                          headers={**admin, "X-Request-ID": "ack-1"})  # fmt: skip
     assert r.status_code == 200 and r.json()["acked_by"] is not None
+    again = await client.post(f"/api/v1/admin/alerts/{a['id']}/ack", headers=admin)
+    assert again.json()["acked_at"] == r.json()["acked_at"]  # idempotent
+    audit = await db.fetch("SELECT action, target, request_id FROM audit_logs")
+    assert [tuple(x) for x in audit] == [("alert.ack", f"alert:{a['id']}", "ack-1")]
     assert (await client.post("/api/v1/admin/alerts/999/ack", headers=admin)).status_code == 404
     assert (await client.get("/api/v1/admin/alerts", params={"state": "resolved"},
                              headers=admin)).json() == []  # fmt: skip
