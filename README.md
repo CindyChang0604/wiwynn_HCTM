@@ -1,0 +1,79 @@
+# 高併發活動搶票與即時監控平台（wiwynn_HCTM）
+
+> 狀態：開發中（Phase 0 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
+
+## 專案介紹
+
+熱門演唱會在指定時間開賣，數千名使用者在同一秒湧入搶購有限座位。本專案提供：
+
+- **活動搶票平台**：活動與座位管理、批量匯入座位、指定座位或由系統配位、鎖位、模擬金流付款、即時座位圖。
+- **即時流量監控與分析後台**：每秒更新的 RPS、p50/p95/p99 延遲、錯誤率、即時連線數，告警、依 `request_id` 追蹤跨服務日誌、銷售 Excel 報表。
+
+設計重點是**正確性可被證明**：同一座位不會賣兩次、每人同活動最多 4 張、重試不會重複下單、登出或停用後憑證立即失效、程序中斷後系統會自行收斂。
+
+## 技術棧
+
+| 層 | 技術 |
+| --- | --- |
+| 後端 | Python 3.12、FastAPI、SQLAlchemy 2.0（async）、Alembic、Pydantic v2 |
+| 資料庫 | PostgreSQL 16（訂單與座位狀態的唯一真實來源） |
+| 快取 / 訊息 | Redis 7（憑證撤銷快取、推播扇出、限流） |
+| 背景工作 | asyncio worker，佇列存於 PostgreSQL（`SKIP LOCKED`） |
+| 即時推送 | WebSocket |
+| 前端 | React + Vite + TypeScript、Recharts |
+| 反向代理 | Nginx |
+| 測試 / 壓測 | pytest、k6 |
+| 部署 | Docker、Docker Compose |
+
+選型理由見 [`docs/adr/0001-tech-stack.md`](docs/adr/0001-tech-stack.md)。
+
+## 系統架構
+
+TODO(P1)：系統架構圖（元件與資料流向）。
+
+## 快速開始（Docker）
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+TODO(P1)：啟動後的服務網址與健康檢查方式。
+
+## 本地運行步驟
+
+TODO(P1)。
+
+## API 文件
+
+- 設計公約：[`docs/API_CONVENTIONS.md`](docs/API_CONVENTIONS.md)
+- 互動式文件：TODO(P1) 啟動後的 `/docs`、`/redoc` 網址
+
+## 測試帳號
+
+由系統啟動時自動建立（TODO(P2)）：
+
+| 角色 | 帳號 | 密碼 |
+| --- | --- | --- |
+| Admin | TODO | TODO |
+| User | TODO | TODO |
+| Viewer | TODO | TODO |
+
+## 執行測試
+
+TODO(P1)：一行指令執行全部測試。
+
+## 文件索引
+
+| 文件 | 內容 |
+| --- | --- |
+| [`DESIGN.md`](DESIGN.md) | 設計問答 Q1–Q6、設計假設、替代方案與取捨 |
+| [`AI_USAGE.md`](AI_USAGE.md) | AI 工具使用紀錄與錯誤案例 |
+| `LOADTEST.md` | TODO(P9) 壓測結果與瓶頸分析 |
+| [`docs/API_CONVENTIONS.md`](docs/API_CONVENTIONS.md) | API 設計公約與端點清單 |
+| [`docs/adr/`](docs/adr/) | 架構決策紀錄 |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | commit 與分支規範 |
+
+## 已知問題與未完成項目
+
+TODO(P10)。
