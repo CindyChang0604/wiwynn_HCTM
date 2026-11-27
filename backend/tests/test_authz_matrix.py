@@ -130,9 +130,10 @@ async def test_access(client, ctx, method, path, identity):
     r = await client.request(method, req_path, headers=headers, **kwargs)
 
     if identity in rule.allowed:
-        assert r.status_code not in (401, 403), (
-            f"{identity} should be allowed: {r.status_code} {r.text}"
-        )
+        assert r.status_code not in (
+            401,
+            403,
+        ), f"{identity} should be allowed: {r.status_code} {r.text}"
     elif identity == "anon":
         assert r.status_code == 401, r.text
     else:
