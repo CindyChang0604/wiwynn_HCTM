@@ -50,6 +50,8 @@ PUBLIC = {
     ("GET", "/docs/oauth2-redirect"),
     ("POST", "/api/v1/auth/register"),
     ("POST", "/api/v1/auth/login"),
+    # No user token: authenticated by HMAC signature (tests/test_payments.py).
+    ("POST", "/api/v1/payments/callback"),
 }
 
 
@@ -126,6 +128,28 @@ MATRIX: dict[tuple[str, str], Rule] = {
     ("GET", "/api/v1/seat-imports/{job_id}/errors.csv"): Rule(
         OWNER_OR_ADMIN, lambda ctx: (f"/api/v1/seat-imports/{ctx['job']}/errors.csv", {})
     ),
+    # ---- orders: "owner" is the buyer of ctx['order']
+    ("POST", "/api/v1/events/{event_id}/orders"): Rule(
+        CREATORS,
+        lambda ctx: (
+            f"/api/v1/events/{ctx['published']}/orders",
+            {
+                "json": {"zone_code": "A", "quantity": 1},
+                "headers": {"Idempotency-Key": f"k-{uuid.uuid4()}"},
+            },
+        ),
+    ),
+    ("GET", "/api/v1/orders"): Rule(CREATORS, lambda ctx: ("/api/v1/orders", {})),
+    ("GET", "/api/v1/orders/{order_id}"): Rule(
+        OWNER_OR_ADMIN, lambda ctx: (f"/api/v1/orders/{ctx['order']}", {})
+    ),
+    ("POST", "/api/v1/orders/{order_id}/cancel"): Rule(
+        OWNER_OR_ADMIN, lambda ctx: (f"/api/v1/orders/{ctx['order']}/cancel", {})
+    ),
+    # Only the buyer pays (an admin may cancel, but not pay for someone).
+    ("POST", "/api/v1/orders/{order_id}/payments"): Rule(
+        frozenset({"owner"}), lambda ctx: (f"/api/v1/orders/{ctx['order']}/payments", {})
+    ),
 }
 
 
@@ -176,7 +200,13 @@ async def _event(db, owner_id: int, status: str) -> int:
 
 
 @pytest.fixture
-async def ctx(db, make_user, login):
+async def ctx(db, make_user, login, monkeypatch):
+    from app.payments import provider
+
+    async def no_network(*args):
+        return "http://pay"
+
+    monkeypatch.setattr(provider, "create_payment", no_network)
     await make_user("admin@x.com", role="admin")
     owner_id = await make_user("owner@x.com")
     await make_user("other@x.com")
@@ -187,13 +217,20 @@ async def ctx(db, make_user, login):
         headers[ident] = await login(f"{ident}@x.com")
     draft = await _event(db, owner_id, "draft")
     published = await _event(db, owner_id, "published")
+    order = await db.fetchval(
+        """INSERT INTO orders (user_id, event_id, status, quantity, subtotal, service_fee,
+                               total, hold_expires_at)
+           VALUES ($1, $2, 'pending_payment', 1, 100, 5, 105, now() + interval '10 min')
+           RETURNING id""",
+        owner_id, published,
+    )  # fmt: skip
     job = await db.fetchval(
         """INSERT INTO import_jobs (event_id, created_by, file_sha256, file_format, status)
            VALUES ($1, $2, 'sha', 'csv', 'failed') RETURNING id""",
         draft, owner_id,
     )  # fmt: skip
     return {"headers": headers, "spare_id": spare_id, "draft": draft, "published": published,
-            "job": job}  # fmt: skip
+            "job": job, "order": order}  # fmt: skip
 
 
 @pytest.mark.parametrize("identity", IDENTITIES)
