@@ -27,7 +27,10 @@ import os
 import random
 import socket
 import sys
+import time
 import uuid
+from collections import deque
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 import httpx
@@ -58,12 +61,74 @@ class _Json(logging.Formatter):
         }, ensure_ascii=False)  # fmt: skip
 
 
+class _DatabaseLog(logging.Handler):
+    """Queue log lines for the platform's ``access_logs`` table, so an admin's
+    request_id lookup also shows what the provider did (F6-02). Written in
+    batches with COPY every 0.5 s; bounded (new lines are dropped and counted
+    when 10,000 are waiting); without DATABASE_URL the mock only logs to stdout."""
+
+    MAX_QUEUE = 10_000
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.INFO)
+        self.queue: deque[tuple] = deque()
+        self.dropped = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.name != "payment-mock":
+            return
+        if len(self.queue) >= self.MAX_QUEUE:
+            self.dropped += 1
+            return
+        f = getattr(record, "fields", {})
+        self.queue.append((
+            datetime.fromtimestamp(record.created, tz=UTC), getattr(record, "request_id", None),
+            "payment-mock", INSTANCE, record.levelname, f.get("method"), f.get("path"),
+            f.get("status"), f.get("duration_ms"), record.getMessage(),
+            json.dumps({"logger": record.name}),
+        ))  # fmt: skip
+
+    async def flush_forever(self, dsn: str) -> None:
+        import asyncpg
+
+        conn = None
+        while True:
+            await asyncio.sleep(0.5)
+            if not self.queue:
+                continue
+            batch = list(self.queue)
+            try:
+                if conn is None or conn.is_closed():
+                    conn = await asyncpg.connect(dsn)
+                await conn.copy_records_to_table("access_logs", records=batch, columns=LOG_COLUMNS)
+            except Exception as exc:  # database not reachable: keep the lines, retry
+                print(f"payment-mock: log write failed ({exc}); will retry", file=sys.stderr)
+                conn = None
+                continue
+            for _ in batch:
+                self.queue.popleft()
+
+
+LOG_COLUMNS = ["ts", "request_id", "service", "instance_id", "level", "method", "path", "status",
+               "duration_ms", "message", "extra"]  # fmt: skip
+DATABASE_URL = os.getenv("DATABASE_URL", "").replace("postgresql+asyncpg://", "postgresql://")
+
 _handler = logging.StreamHandler(sys.stdout)
 _handler.setFormatter(_Json())
-logging.basicConfig(level=logging.INFO, handlers=[_handler], force=True)
+_db_log = _DatabaseLog()
+logging.basicConfig(level=logging.INFO, handlers=[_handler, _db_log], force=True)
 log = logging.getLogger("payment-mock")
 
-app = FastAPI(title="Mock Payment Provider", version="0.2.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    flusher = asyncio.create_task(_db_log.flush_forever(DATABASE_URL)) if DATABASE_URL else None
+    yield
+    if flusher is not None:
+        flusher.cancel()
+
+
+app = FastAPI(title="Mock Payment Provider", version="0.3.0", lifespan=lifespan)
 payments: dict[str, dict] = {}  # in memory: this is a mock
 _tasks: set[asyncio.Task] = set()
 
@@ -84,10 +149,15 @@ def sign(body: bytes) -> str:
 async def request_id_middleware(request: Request, call_next):
     rid = request.headers.get("x-request-id") or uuid.uuid4().hex[:16]
     request.state.request_id = rid
+    start = time.perf_counter()
     response = await call_next(request)
     response.headers["X-Request-ID"] = rid
-    log.info("%s %s %s", request.method, request.url.path, response.status_code,
-             extra={"request_id": rid})  # fmt: skip
+    if request.url.path != "/healthz":
+        ms = round((time.perf_counter() - start) * 1000, 2)
+        log.info("%s %s %s", request.method, request.url.path, response.status_code,
+                 extra={"request_id": rid, "fields": {
+                     "method": request.method, "path": request.url.path,
+                     "status": response.status_code, "duration_ms": ms}})  # fmt: skip
     return response
 
 
