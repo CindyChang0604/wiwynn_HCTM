@@ -1,6 +1,6 @@
 # 系統架構
 
-> 更新至 Phase 8。標示「規劃」的資料流會在後續階段實作，並隨之更新本圖。
+> 更新至 Phase 9。標示「規劃」的資料流會在後續階段實作，並隨之更新本圖。
 
 ## 元件與資料流
 
@@ -9,7 +9,7 @@ flowchart LR
     subgraph Client["使用者端"]
         U["搶票使用者<br/>瀏覽器"]
         A["管理者<br/>監控後台"]
-        K["k6 壓測"]
+        K["壓測端 loadgen<br/>（Python，loadtest/）"]
     end
 
     subgraph Edge["入口"]

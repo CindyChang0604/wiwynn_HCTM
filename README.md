@@ -1,6 +1,6 @@
 # 高併發活動搶票與即時監控平台（wiwynn_HCTM）
 
-> 狀態：開發中（Phase 8 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
+> 狀態：開發中（Phase 9 完成）。各章節會隨開發階段補齊，標示 `TODO(Px)` 者尚未完成。
 
 ## 專案介紹
 
@@ -22,7 +22,7 @@
 | 即時推送 | WebSocket |
 | 前端 | 原生 JavaScript（ES modules）、Canvas 座位圖與圖表；無建置步驟、無外部套件（[ADR 0002](docs/adr/0002-frontend-without-build.md)） |
 | 反向代理 | Nginx |
-| 測試 / 壓測 | pytest、k6 |
+| 測試 / 壓測 | pytest；壓測為 Python asyncio + aiohttp（`loadtest/`，以容器執行） |
 | 部署 | Docker、Docker Compose |
 
 選型理由見 [`docs/adr/0001-tech-stack.md`](docs/adr/0001-tech-stack.md)。
@@ -31,7 +31,7 @@
 
 ```mermaid
 flowchart LR
-    C["瀏覽器 / k6"] --> P["Nginx :8080"]
+    C["瀏覽器 / 壓測端"] --> P["Nginx :8080"]
     P --> A1["api 副本 1"] & A2["api 副本 2"]
     A1 & A2 --> PG[("PostgreSQL<br/>唯一真實來源")]
     A1 & A2 -.-> R[("Redis<br/>快取 · 推播扇出")]
@@ -219,6 +219,18 @@ python3 scripts/drill_kill9.py
 
 說明與結果見 [`DESIGN.md`](DESIGN.md) Q2。
 
+## 壓測
+
+整套系統啟動後，在專案根目錄執行（壓測端以容器執行，不需在本機安裝任何套件）：
+
+```bash
+./loadtest/run.sh a      # 情境 A：10,000 座位、3,000 人搶購 60 秒，結束後做一致性檢查
+./loadtest/run.sh b      # 情境 B：2,000 條即時連線，量推播延遲與漏事件
+./loadtest/run.sh all    # 兩個都跑
+```
+
+壓測期間座位保留時間會暫時改為 30 秒，結束後自動還原。結果寫在 `loadtest/results/`，說明見 [`LOADTEST.md`](LOADTEST.md)。壓測時請勿同時執行 `make test`，兩者會在同一台機器上搶 CPU。
+
 ## 執行測試
 
 一行指令執行全部測試（單元、整合、併發），整合測試使用與正式環境相同的 PostgreSQL 16：
@@ -241,7 +253,8 @@ make test          # 等同 ./scripts/test.sh
 | --- | --- |
 | [`DESIGN.md`](DESIGN.md) | 設計問答 Q1–Q6、設計假設、替代方案與取捨 |
 | [`AI_USAGE.md`](AI_USAGE.md) | AI 工具使用紀錄與錯誤案例 |
-| [`LOADTEST.md`](LOADTEST.md) | 壓測結果與瓶頸分析（目前含 10 萬列匯入計時） |
+| [`LOADTEST.md`](LOADTEST.md) | 壓測情境 A／B、一致性檢查、瓶頸分析，以及匯入與報表的效能量測 |
+| [`loadtest/`](loadtest/) | 壓測腳本（`run.sh` 一行重跑）、一致性檢查 SQL、原始結果 |
 | [`samples/`](samples/) | 座位匯入範例檔（CSV、JSON、含錯誤的示範檔）與 curl 操作範例 |
 | [`docs/API_CONVENTIONS.md`](docs/API_CONVENTIONS.md) | API 設計公約與端點清單 |
 | [`docs/architecture.md`](docs/architecture.md) | 系統架構圖、元件與資料流 |

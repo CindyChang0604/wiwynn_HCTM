@@ -1,0 +1,73 @@
+## Scenario A (event 10)
+CREATE VIEW
+ #  |                            check                             | expected | actual  | ok 
+----+--------------------------------------------------------------+----------+---------+----
+  1 | seats held by 2+ live orders                                 | 0        | 0       | t
+  2 | sold seats <= total seats                                    | 10000    | 2365    | t
+  3 | buyers over 4 live tickets                                   | 0        | 0       | t
+  4 | seats whose status disagrees with orders                     | 0        | 0       | t
+  5 | seats whose order_id disagrees with orders                   | 0        | 0       | t
+  6 | orders whose items disagree with status/quantity             | 0        | 0       | t
+  7 | pending orders past hold_expires_at + grace                  | 0        | 0       | t
+  8 | paid orders without exactly 1 successful payment             | 0        | 0       | t
+  9 | successful payments on unpaid orders, not flagged for refund | 0        | 0       | t
+ 10 | successful (non-refund) payments = paid orders               | 1363     | 1363    | t
+ 11 | orders whose amounts do not add up                           | 0        | 0       | t
+ 12 | collected (succeeded payments) = sum of paid order totals    | 6403110  | 6403110 | t
+ 13 | unpublished outbox rows                                      | 0        | 0       | t
+ 14 | seat-change seqs present (1..last_seq)                       | 5569     | 5569    | t
+ 15 | outbox rows per seq (expect exactly 1 each)                  | 5569     | 5569    | t
+
+RESULT: all consistency checks passed
+ status  | orders | tickets 
+---------+--------+---------
+ expired |   2768 |    4864
+ paid    |   1363 |    2365
+
+  status   | seats 
+-----------+-------
+ available |  7635
+ sold      |  2365
+
+  status   | needs_refund | payments | amount  
+-----------+--------------+----------+---------
+ failed    | f            |      329 | 1473990
+ succeeded | f            |     1363 | 6403110
+ succeeded | t            |      163 |  819420
+
+## Scenario B (event 11)
+CREATE VIEW
+ #  |                            check                             | expected | actual | ok 
+----+--------------------------------------------------------------+----------+--------+----
+  1 | seats held by 2+ live orders                                 | 0        | 0      | t
+  2 | sold seats <= total seats                                    | 10000    | 40     | t
+  3 | buyers over 4 live tickets                                   | 0        | 0      | t
+  4 | seats whose status disagrees with orders                     | 0        | 0      | t
+  5 | seats whose order_id disagrees with orders                   | 0        | 0      | t
+  6 | orders whose items disagree with status/quantity             | 0        | 0      | t
+  7 | pending orders past hold_expires_at + grace                  | 0        | 0      | t
+  8 | paid orders without exactly 1 successful payment             | 0        | 0      | t
+  9 | successful payments on unpaid orders, not flagged for refund | 0        | 0      | t
+ 10 | successful (non-refund) payments = paid orders               | 28       | 28     | t
+ 11 | orders whose amounts do not add up                           | 0        | 0      | t
+ 12 | collected (succeeded payments) = sum of paid order totals    | 125580   | 125580 | t
+ 13 | unpublished outbox rows                                      | 0        | 0      | t
+ 14 | seat-change seqs present (1..last_seq)                       | 1054     | 1054   | t
+ 15 | outbox rows per seq (expect exactly 1 each)                  | 1054     | 1054   | t
+
+RESULT: all consistency checks passed
+  status   | orders | tickets 
+-----------+--------+---------
+ cancelled |    498 |     746
+ expired   |      1 |       2
+ paid      |     28 |      40
+
+  status   | seats 
+-----------+-------
+ available |  9960
+ sold      |    40
+
+  status   | needs_refund | payments | amount 
+-----------+--------------+----------+--------
+ succeeded | f            |       28 | 125580
+

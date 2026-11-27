@@ -20,7 +20,7 @@
 | Migration | Alembic | 與 SQLAlchemy 整合；PostgreSQL DDL 可包在交易內 |
 | 快取 / 訊息 | Redis 7 | 憑證撤銷快取、Pub/Sub 推播扇出、限流計數；**不是**真實來源 |
 | 背景工作 | 自寫 asyncio worker，佇列存在 PostgreSQL（`FOR UPDATE SKIP LOCKED`） | 匯入 job、outbox、逾時釋放都已在 DB，少一個 Celery/RabbitMQ 元件，故障時狀態只看 DB |
-| 即時推送 | WebSocket（FastAPI 原生） | 雙向、可帶心跳與 seq；k6 可壓測 |
+| 即時推送 | WebSocket（FastAPI 原生） | 雙向、可帶心跳與 seq；可壓測（情境 B） |
 | 模擬金流 | 獨立 FastAPI 服務 `payment-mock` | 獨立容器才能展示跨服務 request_id 追蹤與回呼重送 |
 | 反向代理 | Nginx | 負載平衡多個 API 副本、WebSocket 升級、注入 `X-Request-ID` |
 | 前端 | ~~React + Vite + TypeScript~~ → 原生 JavaScript（ES modules），見 [ADR 0002](0002-frontend-without-build.md) | 生態成熟、AI 產生樣板效率高；座位圖用 Canvas |
@@ -29,7 +29,7 @@
 | 密碼雜湊 | argon2（argon2-cffi） | 現行建議演算法 |
 | 憑證 | 短效 JWT（含 `sid`、`ver`）+ 伺服端 `sessions` 表 + 使用者 `token_version` | 登出 / 停用 / 改角色可立即失效 |
 | 測試 | pytest + pytest-asyncio + httpx | 整合測試連真實 PostgreSQL（同版本映像） |
-| 壓測 | k6 | 支援 HTTP 與 WebSocket，可做情境 A、B |
+| 壓測 | ~~k6~~ → Python asyncio + aiohttp（`loadtest/`，以容器執行），見下方說明 | 支援 HTTP 與 WebSocket，可做情境 A、B |
 | 程式品質 | ruff（lint + format） | 快、設定少 |
 
 ## 為何選 PostgreSQL 而非 MySQL
@@ -51,3 +51,14 @@
 
 - 正確性完全由 PostgreSQL 約束與交易保證；Redis 清空後系統仍正確，只是變慢。
 - 背景工作吞吐受 DB 限制，需在壓測中觀察並記錄於 LOADTEST.md。
+
+## 修訂：壓測工具改用 Python（Phase 9）
+
+原案為 k6。實作時改用 Python asyncio + aiohttp（`loadtest/lt/`），理由：
+
+1. **情境 B 的觀看者必須完整重現座位圖客戶端的協議**：依 seq 套用、丟棄重複、跳號以 HTTP 補洞、心跳揭露落後、`resync_required` 重抓快照、斷線以 `since_seq` 重連。後端已有同一套協議的 Python 參考實作（`backend/app/realtime/watch.py`）與測試，用同一種語言撰寫可以逐行對照，少一份要另外驗證的 JavaScript 版本。
+2. **開發環境無法取得 k6 執行檔來驗證腳本**：無法先在開發環境跑通的腳本，不適合作為交付的重跑工具。Python 版本已在開發環境以縮小規模實際跑過（LOADTEST.md §8）。
+3. **一行指令、免安裝**：壓測端以容器執行（`loadtest/Dockerfile`），使用者端只需要 Docker，與 k6 官方映像的使用方式相同。
+
+代價：Python 單一程序的吞吐低於 k6，因此虛擬使用者分散到多個程序（預設 4 個），並在取樣中列出壓測端本身的 CPU，確認它不是瓶頸。
+

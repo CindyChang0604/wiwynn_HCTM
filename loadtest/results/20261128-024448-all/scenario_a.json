@@ -1,0 +1,858 @@
+{
+  "scenario": "A",
+  "vus": 3000,
+  "duration_s": 60.0,
+  "wall_s": 94.2,
+  "seats": 10000,
+  "event_id": 10,
+  "requests": 29072,
+  "rps_mean": 308.6,
+  "rps_peak": 1673,
+  "ok": 9512,
+  "rejected": 968,
+  "errors": 18592,
+  "error_rate": 0.63952,
+  "http_5xx": 16228,
+  "latency": {
+    "order": {
+      "count": 15881,
+      "mean_ms": 8466.6,
+      "p50_ms": 304.3,
+      "p95_ms": 30829.0,
+      "p99_ms": 30994.0,
+      "max_ms": 31357.7
+    },
+    "_all": {
+      "count": 29072,
+      "mean_ms": 6315.5,
+      "p50_ms": 59.3,
+      "p95_ms": 30473.0,
+      "p99_ms": 30984.0,
+      "max_ms": 31357.7
+    },
+    "pay": {
+      "count": 3253,
+      "mean_ms": 5640.6,
+      "p50_ms": 720.0,
+      "p95_ms": 30198.0,
+      "p99_ms": 30894.0,
+      "max_ms": 31247.6
+    },
+    "poll": {
+      "count": 9938,
+      "mean_ms": 3098.9,
+      "p50_ms": 7.0,
+      "p95_ms": 23186.0,
+      "p99_ms": 30785.0,
+      "max_ms": 31036.2
+    }
+  },
+  "business": {
+    "order_attempts": 14415,
+    "orders_held": 3759,
+    "tickets_held": 6545,
+    "abandoned": 609,
+    "orders_paid": 1353,
+    "tickets_paid": 2344,
+    "payments_declined": 204,
+    "payments_retried": 103,
+    "payment_not_started": 1402,
+    "abandoned_after_decline": 471,
+    "order_retries_same_key": 1466,
+    "vus": 3000,
+    "payment_result_unknown": 1
+  },
+  "error_detail": {
+    "order 502": 7791,
+    "pay 502": 909,
+    "poll 502": 5170,
+    "pay 503 SERVICE_BUSY": 285,
+    "order 503 SERVICE_BUSY": 1484,
+    "poll 503 SERVICE_BUSY": 588,
+    "order timeout": 1894,
+    "pay 503 PAYMENT_PROVIDER_UNAVAILABLE": 1,
+    "pay timeout": 192,
+    "poll timeout": 278
+  },
+  "statuses": {
+    "order 502": 7791,
+    "order 201": 3759,
+    "pay 200": 1851,
+    "poll 200": 3902,
+    "pay 502": 909,
+    "poll 502": 5170,
+    "order 409 SEAT_UNAVAILABLE": 752,
+    "pay 503 SERVICE_BUSY": 285,
+    "order 503 SERVICE_BUSY": 1484,
+    "poll 503 SERVICE_BUSY": 588,
+    "order timeout": 1894,
+    "order 409 IDEMPOTENCY_IN_PROGRESS": 181,
+    "pay 503 PAYMENT_PROVIDER_UNAVAILABLE": 1,
+    "order 409 PURCHASE_LIMIT_EXCEEDED": 20,
+    "pay timeout": 192,
+    "poll timeout": 278,
+    "pay 409 INVALID_STATE": 15
+  },
+  "timeline": [
+    {
+      "second": 0,
+      "requests": 56,
+      "ok": 1,
+      "rejected": 0,
+      "error": 55,
+      "p99_ms": 142.8
+    },
+    {
+      "second": 1,
+      "requests": 2,
+      "ok": 2,
+      "rejected": 0,
+      "error": 0,
+      "p99_ms": 1478.2
+    },
+    {
+      "second": 2,
+      "requests": 82,
+      "ok": 82,
+      "rejected": 0,
+      "error": 0,
+      "p99_ms": 2523.7
+    },
+    {
+      "second": 3,
+      "requests": 115,
+      "ok": 115,
+      "rejected": 0,
+      "error": 0,
+      "p99_ms": 3451.1
+    },
+    {
+      "second": 4,
+      "requests": 130,
+      "ok": 129,
+      "rejected": 1,
+      "error": 0,
+      "p99_ms": 4114.7
+    },
+    {
+      "second": 5,
+      "requests": 105,
+      "ok": 105,
+      "rejected": 0,
+      "error": 0,
+      "p99_ms": 5373.7
+    },
+    {
+      "second": 6,
+      "requests": 174,
+      "ok": 174,
+      "rejected": 0,
+      "error": 0,
+      "p99_ms": 6320.0
+    },
+    {
+      "second": 7,
+      "requests": 166,
+      "ok": 166,
+      "rejected": 0,
+      "error": 0,
+      "p99_ms": 7364.3
+    },
+    {
+      "second": 8,
+      "requests": 198,
+      "ok": 194,
+      "rejected": 4,
+      "error": 0,
+      "p99_ms": 8178.2
+    },
+    {
+      "second": 9,
+      "requests": 137,
+      "ok": 87,
+      "rejected": 2,
+      "error": 48,
+      "p99_ms": 9300.2
+    },
+    {
+      "second": 10,
+      "requests": 433,
+      "ok": 140,
+      "rejected": 6,
+      "error": 287,
+      "p99_ms": 10194.2
+    },
+    {
+      "second": 11,
+      "requests": 620,
+      "ok": 124,
+      "rejected": 3,
+      "error": 493,
+      "p99_ms": 11152.4
+    },
+    {
+      "second": 12,
+      "requests": 810,
+      "ok": 120,
+      "rejected": 6,
+      "error": 684,
+      "p99_ms": 11985.3
+    },
+    {
+      "second": 13,
+      "requests": 757,
+      "ok": 46,
+      "rejected": 4,
+      "error": 707,
+      "p99_ms": 13141.1
+    },
+    {
+      "second": 14,
+      "requests": 1107,
+      "ok": 116,
+      "rejected": 9,
+      "error": 982,
+      "p99_ms": 13997.7
+    },
+    {
+      "second": 15,
+      "requests": 1288,
+      "ok": 108,
+      "rejected": 10,
+      "error": 1170,
+      "p99_ms": 14954.6
+    },
+    {
+      "second": 16,
+      "requests": 1477,
+      "ok": 87,
+      "rejected": 11,
+      "error": 1379,
+      "p99_ms": 15729.0
+    },
+    {
+      "second": 17,
+      "requests": 1585,
+      "ok": 53,
+      "rejected": 8,
+      "error": 1524,
+      "p99_ms": 16646.5
+    },
+    {
+      "second": 18,
+      "requests": 1673,
+      "ok": 64,
+      "rejected": 5,
+      "error": 1604,
+      "p99_ms": 17897.5
+    },
+    {
+      "second": 19,
+      "requests": 1504,
+      "ok": 93,
+      "rejected": 11,
+      "error": 1400,
+      "p99_ms": 18716.7
+    },
+    {
+      "second": 20,
+      "requests": 67,
+      "ok": 57,
+      "rejected": 5,
+      "error": 5,
+      "p99_ms": 20115.9
+    },
+    {
+      "second": 21,
+      "requests": 158,
+      "ok": 128,
+      "rejected": 11,
+      "error": 19,
+      "p99_ms": 21049.0
+    },
+    {
+      "second": 22,
+      "requests": 183,
+      "ok": 149,
+      "rejected": 18,
+      "error": 16,
+      "p99_ms": 22006.3
+    },
+    {
+      "second": 23,
+      "requests": 163,
+      "ok": 135,
+      "rejected": 15,
+      "error": 13,
+      "p99_ms": 22704.6
+    },
+    {
+      "second": 24,
+      "requests": 212,
+      "ok": 165,
+      "rejected": 26,
+      "error": 21,
+      "p99_ms": 24007.7
+    },
+    {
+      "second": 25,
+      "requests": 157,
+      "ok": 122,
+      "rejected": 16,
+      "error": 19,
+      "p99_ms": 25134.4
+    },
+    {
+      "second": 26,
+      "requests": 177,
+      "ok": 135,
+      "rejected": 19,
+      "error": 23,
+      "p99_ms": 25811.1
+    },
+    {
+      "second": 27,
+      "requests": 224,
+      "ok": 176,
+      "rejected": 20,
+      "error": 28,
+      "p99_ms": 26997.2
+    },
+    {
+      "second": 28,
+      "requests": 184,
+      "ok": 131,
+      "rejected": 27,
+      "error": 26,
+      "p99_ms": 28043.6
+    },
+    {
+      "second": 29,
+      "requests": 160,
+      "ok": 99,
+      "rejected": 12,
+      "error": 49,
+      "p99_ms": 28811.3
+    },
+    {
+      "second": 30,
+      "requests": 348,
+      "ok": 153,
+      "rejected": 33,
+      "error": 162,
+      "p99_ms": 29691.6
+    },
+    {
+      "second": 31,
+      "requests": 829,
+      "ok": 112,
+      "rejected": 12,
+      "error": 705,
+      "p99_ms": 30717.3
+    },
+    {
+      "second": 32,
+      "requests": 453,
+      "ok": 127,
+      "rejected": 36,
+      "error": 290,
+      "p99_ms": 30999.6
+    },
+    {
+      "second": 33,
+      "requests": 114,
+      "ok": 80,
+      "rejected": 5,
+      "error": 29,
+      "p99_ms": 24691.7
+    },
+    {
+      "second": 34,
+      "requests": 121,
+      "ok": 70,
+      "rejected": 12,
+      "error": 39,
+      "p99_ms": 14834.0
+    },
+    {
+      "second": 35,
+      "requests": 92,
+      "ok": 38,
+      "rejected": 32,
+      "error": 22,
+      "p99_ms": 15688.0
+    },
+    {
+      "second": 36,
+      "requests": 205,
+      "ok": 113,
+      "rejected": 58,
+      "error": 34,
+      "p99_ms": 17015.5
+    },
+    {
+      "second": 37,
+      "requests": 212,
+      "ok": 121,
+      "rejected": 25,
+      "error": 66,
+      "p99_ms": 18141.0
+    },
+    {
+      "second": 38,
+      "requests": 190,
+      "ok": 122,
+      "rejected": 45,
+      "error": 23,
+      "p99_ms": 18319.2
+    },
+    {
+      "second": 39,
+      "requests": 150,
+      "ok": 84,
+      "rejected": 16,
+      "error": 50,
+      "p99_ms": 20057.2
+    },
+    {
+      "second": 40,
+      "requests": 161,
+      "ok": 105,
+      "rejected": 25,
+      "error": 31,
+      "p99_ms": 20722.4
+    },
+    {
+      "second": 41,
+      "requests": 164,
+      "ok": 104,
+      "rejected": 17,
+      "error": 43,
+      "p99_ms": 22095.0
+    },
+    {
+      "second": 42,
+      "requests": 188,
+      "ok": 90,
+      "rejected": 5,
+      "error": 93,
+      "p99_ms": 22594.2
+    },
+    {
+      "second": 43,
+      "requests": 148,
+      "ok": 95,
+      "rejected": 19,
+      "error": 34,
+      "p99_ms": 20814.9
+    },
+    {
+      "second": 44,
+      "requests": 131,
+      "ok": 65,
+      "rejected": 4,
+      "error": 62,
+      "p99_ms": 24366.5
+    },
+    {
+      "second": 45,
+      "requests": 167,
+      "ok": 100,
+      "rejected": 13,
+      "error": 54,
+      "p99_ms": 25332.8
+    },
+    {
+      "second": 46,
+      "requests": 181,
+      "ok": 93,
+      "rejected": 7,
+      "error": 81,
+      "p99_ms": 26299.3
+    },
+    {
+      "second": 47,
+      "requests": 108,
+      "ok": 39,
+      "rejected": 4,
+      "error": 65,
+      "p99_ms": 27563.9
+    },
+    {
+      "second": 48,
+      "requests": 186,
+      "ok": 99,
+      "rejected": 6,
+      "error": 81,
+      "p99_ms": 28052.3
+    },
+    {
+      "second": 49,
+      "requests": 76,
+      "ok": 41,
+      "rejected": 3,
+      "error": 32,
+      "p99_ms": 25660.9
+    },
+    {
+      "second": 50,
+      "requests": 138,
+      "ok": 74,
+      "rejected": 5,
+      "error": 59,
+      "p99_ms": 30410.6
+    },
+    {
+      "second": 51,
+      "requests": 211,
+      "ok": 145,
+      "rejected": 7,
+      "error": 59,
+      "p99_ms": 30419.0
+    },
+    {
+      "second": 52,
+      "requests": 217,
+      "ok": 149,
+      "rejected": 11,
+      "error": 57,
+      "p99_ms": 30190.1
+    },
+    {
+      "second": 53,
+      "requests": 136,
+      "ok": 87,
+      "rejected": 14,
+      "error": 35,
+      "p99_ms": 30548.8
+    },
+    {
+      "second": 54,
+      "requests": 176,
+      "ok": 115,
+      "rejected": 19,
+      "error": 42,
+      "p99_ms": 30495.9
+    },
+    {
+      "second": 55,
+      "requests": 179,
+      "ok": 136,
+      "rejected": 6,
+      "error": 37,
+      "p99_ms": 30459.9
+    },
+    {
+      "second": 56,
+      "requests": 165,
+      "ok": 90,
+      "rejected": 10,
+      "error": 65,
+      "p99_ms": 30862.9
+    },
+    {
+      "second": 57,
+      "requests": 156,
+      "ok": 96,
+      "rejected": 9,
+      "error": 51,
+      "p99_ms": 30558.9
+    },
+    {
+      "second": 58,
+      "requests": 250,
+      "ok": 173,
+      "rejected": 23,
+      "error": 54,
+      "p99_ms": 30598.3
+    },
+    {
+      "second": 59,
+      "requests": 177,
+      "ok": 89,
+      "rejected": 14,
+      "error": 74,
+      "p99_ms": 30965.3
+    },
+    {
+      "second": 60,
+      "requests": 228,
+      "ok": 112,
+      "rejected": 14,
+      "error": 102,
+      "p99_ms": 30974.2
+    },
+    {
+      "second": 61,
+      "requests": 259,
+      "ok": 91,
+      "rejected": 18,
+      "error": 150,
+      "p99_ms": 30989.1
+    },
+    {
+      "second": 62,
+      "requests": 522,
+      "ok": 193,
+      "rejected": 38,
+      "error": 291,
+      "p99_ms": 30997.7
+    },
+    {
+      "second": 63,
+      "requests": 566,
+      "ok": 217,
+      "rejected": 24,
+      "error": 325,
+      "p99_ms": 31071.7
+    },
+    {
+      "second": 64,
+      "requests": 183,
+      "ok": 93,
+      "rejected": 8,
+      "error": 82,
+      "p99_ms": 30987.8
+    },
+    {
+      "second": 65,
+      "requests": 18,
+      "ok": 0,
+      "rejected": 0,
+      "error": 18,
+      "p99_ms": 31031.0
+    },
+    {
+      "second": 66,
+      "requests": 185,
+      "ok": 34,
+      "rejected": 0,
+      "error": 151,
+      "p99_ms": 31247.6
+    },
+    {
+      "second": 67,
+      "requests": 318,
+      "ok": 191,
+      "rejected": 12,
+      "error": 115,
+      "p99_ms": 30951.3
+    },
+    {
+      "second": 68,
+      "requests": 267,
+      "ok": 122,
+      "rejected": 13,
+      "error": 132,
+      "p99_ms": 30975.1
+    },
+    {
+      "second": 69,
+      "requests": 198,
+      "ok": 55,
+      "rejected": 3,
+      "error": 140,
+      "p99_ms": 31017.2
+    },
+    {
+      "second": 70,
+      "requests": 81,
+      "ok": 48,
+      "rejected": 2,
+      "error": 31,
+      "p99_ms": 31004.0
+    },
+    {
+      "second": 71,
+      "requests": 172,
+      "ok": 85,
+      "rejected": 1,
+      "error": 86,
+      "p99_ms": 30972.4
+    },
+    {
+      "second": 72,
+      "requests": 215,
+      "ok": 136,
+      "rejected": 11,
+      "error": 68,
+      "p99_ms": 30929.1
+    },
+    {
+      "second": 73,
+      "requests": 158,
+      "ok": 128,
+      "rejected": 7,
+      "error": 23,
+      "p99_ms": 30076.2
+    },
+    {
+      "second": 74,
+      "requests": 149,
+      "ok": 113,
+      "rejected": 6,
+      "error": 30,
+      "p99_ms": 30979.4
+    },
+    {
+      "second": 75,
+      "requests": 24,
+      "ok": 23,
+      "rejected": 1,
+      "error": 0,
+      "p99_ms": 10750.3
+    },
+    {
+      "second": 76,
+      "requests": 147,
+      "ok": 102,
+      "rejected": 16,
+      "error": 29,
+      "p99_ms": 30805.1
+    },
+    {
+      "second": 77,
+      "requests": 265,
+      "ok": 170,
+      "rejected": 9,
+      "error": 86,
+      "p99_ms": 30942.0
+    },
+    {
+      "second": 78,
+      "requests": 546,
+      "ok": 261,
+      "rejected": 18,
+      "error": 267,
+      "p99_ms": 29732.0
+    },
+    {
+      "second": 79,
+      "requests": 476,
+      "ok": 142,
+      "rejected": 11,
+      "error": 323,
+      "p99_ms": 26297.7
+    },
+    {
+      "second": 80,
+      "requests": 572,
+      "ok": 161,
+      "rejected": 7,
+      "error": 404,
+      "p99_ms": 26491.3
+    },
+    {
+      "second": 81,
+      "requests": 481,
+      "ok": 43,
+      "rejected": 5,
+      "error": 433,
+      "p99_ms": 20894.0
+    },
+    {
+      "second": 82,
+      "requests": 419,
+      "ok": 0,
+      "rejected": 0,
+      "error": 419,
+      "p99_ms": 19.2
+    },
+    {
+      "second": 83,
+      "requests": 328,
+      "ok": 7,
+      "rejected": 0,
+      "error": 321,
+      "p99_ms": 99.6
+    },
+    {
+      "second": 84,
+      "requests": 335,
+      "ok": 111,
+      "rejected": 0,
+      "error": 224,
+      "p99_ms": 746.4
+    },
+    {
+      "second": 85,
+      "requests": 326,
+      "ok": 0,
+      "rejected": 0,
+      "error": 326,
+      "p99_ms": 19.1
+    },
+    {
+      "second": 86,
+      "requests": 326,
+      "ok": 0,
+      "rejected": 0,
+      "error": 326,
+      "p99_ms": 6.8
+    },
+    {
+      "second": 87,
+      "requests": 320,
+      "ok": 0,
+      "rejected": 0,
+      "error": 320,
+      "p99_ms": 2.8
+    },
+    {
+      "second": 88,
+      "requests": 325,
+      "ok": 36,
+      "rejected": 0,
+      "error": 289,
+      "p99_ms": 44.0
+    },
+    {
+      "second": 89,
+      "requests": 188,
+      "ok": 188,
+      "rejected": 0,
+      "error": 0,
+      "p99_ms": 381.6
+    },
+    {
+      "second": 90,
+      "requests": 112,
+      "ok": 112,
+      "rejected": 0,
+      "error": 0,
+      "p99_ms": 59.2
+    },
+    {
+      "second": 91,
+      "requests": 102,
+      "ok": 102,
+      "rejected": 0,
+      "error": 0,
+      "p99_ms": 10.9
+    },
+    {
+      "second": 92,
+      "requests": 101,
+      "ok": 101,
+      "rejected": 0,
+      "error": 0,
+      "p99_ms": 23.1
+    },
+    {
+      "second": 93,
+      "requests": 25,
+      "ok": 25,
+      "rejected": 0,
+      "error": 0,
+      "p99_ms": 17.5
+    },
+    {
+      "second": 94,
+      "requests": 2,
+      "ok": 2,
+      "rejected": 0,
+      "error": 0,
+      "p99_ms": 6.4
+    }
+  ]
+}

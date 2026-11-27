@@ -43,9 +43,9 @@
 | 7 | `service.py:153` | 在**已鎖住的最新版本**上檢查 `status = 'available'`，否則 409 `SEAT_UNAVAILABLE` |
 | 8 | `service.py:182–210` | 計價；`INSERT orders`；`INSERT order_items`（受部分唯一索引約束） |
 | 9 | `service.py:214` | `UPDATE seats SET status='held' … WHERE status='available'` |
-| 10 | `service.py:218` → `app/realtime/changes.py:34` | `UPDATE events SET last_seq = last_seq + 1`（取得活動列鎖，最後才取）、寫 `seat_events` 與 `outbox` |
+| 10 | `service.py:221` → `app/realtime/changes.py:36` | 寫 `outbox`（一則訊息）與 `seat_events`（每座位一列），**尚未編號**、不碰活動資料列；序號由 relay 在提交後指派（Q4.1） |
 | 11 | `orders.py:85` | 冪等紀錄改為 completed 並存回應（同一交易，且需 owner token 仍相符） |
-| 12 | **`orders.py:86`** | **`COMMIT`：釋放所有保護**（列鎖、advisory lock、活動列鎖） |
+| 12 | **`orders.py:86`** | **`COMMIT`：釋放所有保護**（座位列鎖、advisory lock） |
 
 **保護機制與保證（三層，任一層單獨存在都能防止重複售出）**：
 
@@ -303,20 +303,22 @@ FOR UPDATE OF s SKIP LOCKED
 
 | 步驟 | 位置 | 做什麼 |
 | --- | --- | --- |
-| 1 | `app/realtime/changes.py:34` | 業務交易內 `UPDATE events SET last_seq = last_seq + 1 … RETURNING last_seq`：取得**活動列鎖**並拿到本次的 `seq` |
-| 2 | `changes.py:42–60` | 同一交易寫入 `seat_events`（每座位一列，永久歷史）與 `outbox`（一則訊息） |
-| 3 | 業務交易 `COMMIT` | 座位變更、seq、outbox 一起生效或一起消失（transactional outbox） |
-| 4 | `app/realtime/relay.py:39` | worker 每 50ms（`RELAY_INTERVAL_MS`）執行；`pg_try_advisory_xact_lock` 保證同一時間只有一個 relay |
-| 5 | `relay.py:46` | `WHERE published_at IS NULL ORDER BY id LIMIT 500` |
-| 6 | `relay.py:57` | 以 pipeline 依序 `PUBLISH hctm:event:{id}`；失敗則回滾，整批下輪重送（`relay.py:63`） |
-| 7 | `relay.py:66` | Redis 接受後才 `UPDATE outbox SET published_at = now()` 並提交 |
+| 1 | `app/realtime/changes.py:36–56` | 業務交易內以**一個語句**寫入 `outbox`（一則訊息，含寫入時間 `changed_at_ms`）與 `seat_events`（每座位一列，永久歷史，以 `outbox_id` 連結）。**尚未編號**，不碰任何共用的資料列 |
+| 2 | 業務交易 `COMMIT` | 座位變更與它的訊息一起生效或一起消失（transactional outbox） |
+| 3 | `app/realtime/relay.py` | worker 每 50ms（`RELAY_INTERVAL_MS`）執行；`pg_try_advisory_xact_lock` 保證同一時間只有一個 relay |
+| 4 | `relay.py:42–84` `number_once` | **編號**：取已提交、未編號的訊息（`ORDER BY id`），依活動遞增 `events.last_seq`，把連續的 seq 寫進訊息與對應的 `seat_events`，**提交** |
+| 5 | `relay.py:97–` `publish_once` | 取已編號、未推送的訊息（`ORDER BY event_id, seq`） |
+| 6 | 同上 | 以 pipeline 依序 `PUBLISH hctm:event:{id}`；失敗則回滾，整批下輪重送 |
+| 7 | 同上 | Redis 接受後才 `UPDATE outbox SET published_at = now()` 並提交 |
 | 8 | `app/realtime/hub.py:161` | 每個 API 副本**只有一條** Redis 訂閱（`PSUBSCRIBE hctm:event:*`），由單一 task 依收到順序分派 |
 | 9 | `hub.py:71` `offer` | 放進該連線的有界佇列（不等待） |
 | 10 | `app/api/routers/realtime.py` `_send` | 每條連線一個 task 依佇列順序送出 WebSocket 文字框 |
 
 **順序由資料庫保證，不靠訊息系統**：
-- 同一活動的兩個交易都要更新同一列 `events`，後者必須等前者提交才拿得到鎖，所以 **seq 的大小順序 = 提交順序**。`last_seq` 在交易**最後**才更新，序列化的範圍只有提交前最後一小段。
-- outbox 的 `id` 在取得 seq 之後才配發，所以同一活動內 `id` 順序也等於 seq 順序。relay 依 `id` 發布、同時只有一個 relay，因此同一活動的訊息依 seq 進入 Redis。（不同活動之間可能交錯，這不影響任何客戶端。）
+- **序號由唯一的 relay 指派，不在業務交易內**。同一活動的 seq 連續、不重複、不跳號，因為只有持有 relay 鎖的那一個在遞增 `events.last_seq`。
+- **同一座位的變更，seq 順序一定等於提交順序**：第二個交易要先取得同一座位的列鎖，必須等第一個提交後才能寫入自己的訊息，所以 outbox `id` 一定比較大。relay 能看到第二筆時，第一筆早已提交、也看得到；relay 依 `id` 編號，所以第一筆的 seq 較小（`test_one_seat_changing_hands_is_numbered_in_commit_order`）。**不同座位**的變更彼此可交換，順序不影響最終畫面。
+- **先編號並提交，才推送**：推送出去的每個 seq 都已存在資料庫，因此補洞（`seat_events`）與重連補送看到的，和客戶端收到的完全一致。編號後、推送前當機，下一輪會推送已編號的訊息。
+- **為什麼不在業務交易內編號**：原設計在下單交易內 `UPDATE events SET last_seq = last_seq + 1`，這把活動列鎖要持有到提交，同一活動的所有購買因此一次只能進行一筆。持鎖時間包含提交時的磁碟同步，以及 API 程序在高負載下送出下一個指令的延遲。正式壓測 A 只有每秒約 40 筆完成、70% 逾時（LOADTEST.md §8.3）。改由 relay 編號後，業務交易不再有任何共用的資料列，等鎖降為 0。
 - 之後每一段都是 FIFO：Redis Pub/Sub 對單一訂閱連線依發布順序送達；hub 單一 task 分派；佇列 FIFO；WebSocket 建立在 TCP 上。
 - **但以上只是「通常有序」的最佳化，正確性不依賴它**：每則訊息都帶 seq，客戶端只接受 `seq == 目前 + 1`、丟棄 `≤ 目前`、遇到跳號就補洞（Q4.2）。所以即使某段出現重送（relay 當機重發）或缺漏（斷線），畫面仍會回到正確狀態。
 
@@ -332,7 +334,7 @@ FOR UPDATE OF s SKIP LOCKED
 
 協議（參考實作 `app/realtime/watch.py`，前端照同一份邏輯）：
 
-1. `GET /events/{id}/seats`：拿到座位快照與快照的 `seq`（`REPEATABLE READ` 下同一個快照讀出 seq 與座位，兩者對得上）。
+1. `GET /events/{id}/seats`：拿到座位快照與快照的 `seq`（`REPEATABLE READ` 下同一個快照讀出 seq 與座位）。快照可能已包含「已提交、relay 還沒編號」的變更；這些變更之後會拿到比快照 seq 大的編號再送來，客戶端再套用一次。同一座位的後續變更也一定排在它之後（Q4.1），所以畫面最多短暫回到稍舊的狀態，下一則訊息就收斂，不會停在錯的狀態。
 2. 連線 `/ws/events/{id}?token=…&since_seq=<快照 seq>`：伺服器先註冊連線、再讀目前 seq、送 `hello`，接著從 `seat_events` 補送快照之後的變更，然後才送即時訊息。先註冊再讀 seq，所以讀取之後提交的變更一定已在佇列中，不會落在兩者之間。
 3. 收到 `seats` 時（`SeatView.apply`）：
    - `seq ≤ 目前`：重複（at-least-once），丟棄
@@ -367,7 +369,25 @@ FOR UPDATE OF s SKIP LOCKED
 
 ### 4.4 壓測情境 B 的實測結果
 
-TODO(P9)。
+情境設計與量測方式見 [LOADTEST.md §6](LOADTEST.md#6-情境-b2000-條即時連線訂閱同一活動lt-02dq-44)。
+
+正式壓測（2026-11-28 第三次，Apple M3 / Docker Desktop，API ×2，壓測端在同一台機器；原始輸出 `loadtest/results/20261128-024448-all/scenario_b.md`）：
+
+| 指標 | 結果 |
+| --- | ---: |
+| 連線成功率 | **2,000 / 2,000（100%）** |
+| 建立連線到 `hello` p50 / p95 / p99 | 18.7 / 613 / 789 ms |
+| 座位事件 | 1,054 個（每秒 17.6 個），推出 2,108,000 則訊息 |
+| **推播延遲 p50 / p95 / p99**（寫入 → 收到） | **185.1 / 675.5 / 1,113 ms**（最大 2,266 ms） |
+| 即時串流中的缺號、重同步、非預期重連 | 0 / 0 / 0 |
+| **結束時漏事件的連線** | **0** |
+
+延遲的定義：伺服器寫入變更時的資料庫時鐘（`changed_at_ms`，提交前數毫秒）到觀看者收到為止，包含提交、relay 輪詢、Redis、副本分派與 WebSocket 傳送。資料庫與壓測端在同一個 Docker 虛擬機內，共用時鐘。
+
+**怎麼解讀**：
+- 主要時間花在 API 副本逐一送出：每個副本要把每個事件送給約 1,000 條連線，兩個副本的 CPU 約 90%；資料庫執行中的連線平均只有 0.8 個。
+- 第一次正式壓測連線成功率只有 1.5%，原因是每條連線都數一次座位，修正後才有這組結果（LOADTEST.md §8.4）。
+- 要再降低延遲：增加副本，讓每個副本負責更少連線；或者同一則訊息只序列化一次，再送給所有連線。
 
 ## 5. Q5 權限與憑證失效
 
@@ -556,7 +576,12 @@ RESULT: alert 61.1s after the payment started (threshold ALERT_PAYMENT_STUCK_SEC
 
 | 防止超賣 | 列鎖 + 條件式更新 + 部分唯一索引（三層） | 只靠樂觀鎖重試；Redis 分散式鎖；SERIALIZABLE 隔離 | 多層防護讓單一 bug 不致超賣（演練 1 證實）；代價是同一座位的請求在列鎖排隊 | `test_orders_concurrency.py`、`docs/drills/` |
 | 限購的原子性 | 交易層級 advisory lock（使用者 × 活動） | 鎖使用者資料列；SERIALIZABLE | 只序列化同一人在同一活動的購買，不影響他人 | `test_one_user_two_keys_at_once_cannot_exceed_the_limit` |
-| 座位事件順序號 | 在交易**最後**更新 `events.last_seq` | 全域 sequence；不編號 | 同一活動的序號連續且依提交順序，客戶端可用缺號偵測漏事件；代價是同一活動的下單在提交前最後一小段序列化（壓測要觀察的瓶頸） | P5 推播測試 |
+| 座位事件順序號 | **relay 在提交後編號**（業務交易只寫未編號的訊息） | 業務交易內更新 `events.last_seq`（原設計）；資料庫 sequence | 原設計的活動列鎖讓同一活動的購買一次只能一筆，正式壓測 A 70% 逾時（LOADTEST.md §8.3）。sequence 會因回滾跳號，客戶端會誤以為漏了事件。relay 編號的代價：seq 順序是「relay 看到的順序」而非全域提交順序，但同一座位的變更仍依提交順序（座位列鎖保證），不同座位的變更可交換；推送多一個編號步驟（同一輪內，延遲不變） | `test_purchases_do_not_queue_on_the_event_row`、`test_one_seat_changing_hands_is_numbered_in_commit_order`、P5 推播測試 |
+| WebSocket 連線的權限檢查 | 只查活動是否存在且可見（`ensure_visible`） | 沿用 `get_event`（含座位總數） | 2,000 人同時連線時，每條連線都數一次 1 萬個座位，資料庫被吃滿、連線成功率 1.5%（LOADTEST.md §8.4） | 情境 B |
+| 熱路徑查詢的索引 | 以 `pg_stat_statements` 找出實際耗時的查詢，補 `seats(order_id)`（部分索引）、`metrics_per_second(db_received_at)`；測試檢查每個外鍵與這些欄位都有索引 | 開發時資料量小，看不出差別 | 每個索引讓寫入多一點成本；換來付款與釋放從全表掃描（平均 312 ms）變成索引查詢，資料庫總時間降為約 1/46（LOADTEST.md §8.8） | `test_hot_lookups_have_an_index`、`test_every_foreign_key_has_a_usable_index` |
+| nginx 對上游的失敗判定 | `max_fails=0`，副本健康交給 Docker healthcheck；uvicorn 保持連線 75 秒，長於 nginx 的 60 秒 | nginx 預設 `max_fails=1 fail_timeout=10s`；uvicorn 預設保持連線 5 秒 | 預設值讓一次偶發的連線錯誤停用副本 10 秒，兩個副本都停用時全部 502（第三次壓測 13,870 個）。代價：真正掛掉的副本，要等 healthcheck 或連線錯誤才被避開（LOADTEST.md §8.10） | 壓測 A |
+| 過載時的回應 | 等不到資料庫連線超過 `DB_POOL_TIMEOUT_SECONDS`（10 秒）回 503 `SERVICE_BUSY` + `Retry-After` | 等到 30 秒後回 500 | 用戶端可分辨「過載請稍後再試」與「程式錯誤」；快速拒絕避免請求排隊到用戶端自己逾時 | 壓測 A |
+| 連線池的使用規則 | 請求絕不在持有一條池連線時等待另一條：授權檢查後立即歸還連線 | 加大連線池；授權改用獨立 session | 加大連線池只是把死結的門檻往上移；規則加上回歸測試才能根除（LOADTEST.md §8.1） | `test_concurrent_orders_on_a_small_pool_all_succeed` |
 | 冪等紀錄的寫入時機 | 處理前寫 in_progress（立即提交），完成紀錄與訂單同一交易 | 只在完成後寫 | 併發重送能立即看到「處理中」；當機時不會留下「有訂單但沒紀錄」 | `test_idempotency.py` |
 | 付款結果的真實來源 | 金流回呼（HMAC 簽章），條件式更新訂單 | API 同步等待金流結果 | 金流可延遲、重送、亂序；回呼冪等即可正確 | `test_payments.py` |
 

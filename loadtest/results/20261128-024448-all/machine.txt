@@ -1,0 +1,9 @@
+date: 2026-11-27T18:45:01Z
+host: Mac15,12 / Apple M3
+host cpus: 8 (performance cores: 4)
+host memory: 16 GB
+host os: macOS 15.5 (arm64)
+docker: client 29.10.0, server 29.9.3
+docker vm: 8 cpus, 8319705088 bytes memory, Docker Desktop
+replicas: api=2, worker=1
+load generator: same machine, container on the compose network (through the nginx proxy)

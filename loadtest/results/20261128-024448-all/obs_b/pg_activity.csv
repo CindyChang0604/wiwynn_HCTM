@@ -1,0 +1,52 @@
+ts,state,wait_event_type,wait_event,sessions
+1795805254,idle,Client,ClientRead,48
+1795805258,idle,Client,ClientRead,20
+1795805258,idle in transaction,Client,ClientRead,28
+1795805262,active,Client,ClientRead,3
+1795805262,idle,Client,ClientRead,27
+1795805262,idle in transaction,Client,ClientRead,22
+1795805265,idle,Client,ClientRead,42
+1795805265,idle in transaction,Client,ClientRead,6
+1795805269,idle,Client,ClientRead,43
+1795805269,idle in transaction,Client,ClientRead,5
+1795805273,idle,Client,ClientRead,46
+1795805273,idle in transaction,Client,ClientRead,2
+1795805277,active,,,1
+1795805277,active,Client,ClientRead,1
+1795805277,idle,,,1
+1795805277,idle,Client,ClientRead,41
+1795805277,idle in transaction,Client,ClientRead,4
+1795805282,idle,Client,ClientRead,33
+1795805282,idle in transaction,Client,ClientRead,15
+1795805286,active,LWLock,WALWrite,1
+1795805286,idle,,,1
+1795805286,idle,Client,ClientRead,33
+1795805286,idle in transaction,Client,ClientRead,13
+1795805290,idle,Client,ClientRead,46
+1795805290,idle in transaction,Client,ClientRead,2
+1795805295,active,Client,ClientRead,1
+1795805295,idle,Client,ClientRead,36
+1795805295,idle in transaction,Client,ClientRead,11
+1795805299,idle,Client,ClientRead,38
+1795805299,idle in transaction,Client,ClientRead,12
+1795805303,idle,Client,ClientRead,41
+1795805303,idle in transaction,Client,ClientRead,7
+1795805307,active,IO,WALSync,1
+1795805307,idle,Client,ClientRead,40
+1795805307,idle in transaction,Client,ClientRead,7
+1795805311,idle,Client,ClientRead,42
+1795805311,idle in transaction,Client,ClientRead,6
+1795805315,idle,Client,ClientRead,45
+1795805315,idle in transaction,Client,ClientRead,3
+1795805319,idle,Client,ClientRead,39
+1795805319,idle in transaction,Client,ClientRead,9
+1795805323,active,Client,ClientRead,1
+1795805323,idle,Client,ClientRead,33
+1795805323,idle in transaction,Client,ClientRead,24
+1795805327,active,,,2
+1795805327,active,Client,ClientRead,4
+1795805327,idle,Client,ClientRead,9
+1795805327,idle in transaction,Client,ClientRead,35
+1795805332,active,Client,ClientRead,1
+1795805332,idle,Client,ClientRead,47
+1795805335,idle,Client,ClientRead,48

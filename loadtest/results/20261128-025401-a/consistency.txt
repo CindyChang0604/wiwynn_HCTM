@@ -1,0 +1,37 @@
+## Scenario A (event 12)
+CREATE VIEW
+ #  |                            check                             | expected | actual  | ok 
+----+--------------------------------------------------------------+----------+---------+----
+  1 | seats held by 2+ live orders                                 | 0        | 0       | t
+  2 | sold seats <= total seats                                    | 10000    | 2956    | t
+  3 | buyers over 4 live tickets                                   | 0        | 0       | t
+  4 | seats whose status disagrees with orders                     | 0        | 0       | t
+  5 | seats whose order_id disagrees with orders                   | 0        | 0       | t
+  6 | orders whose items disagree with status/quantity             | 0        | 0       | t
+  7 | pending orders past hold_expires_at + grace                  | 0        | 0       | t
+  8 | paid orders without exactly 1 successful payment             | 0        | 0       | t
+  9 | successful payments on unpaid orders, not flagged for refund | 0        | 0       | t
+ 10 | successful (non-refund) payments = paid orders               | 1658     | 1658    | t
+ 11 | orders whose amounts do not add up                           | 0        | 0       | t
+ 12 | collected (succeeded payments) = sum of paid order totals    | 7841820  | 7841820 | t
+ 13 | unpublished outbox rows                                      | 0        | 0       | t
+ 14 | seat-change seqs present (1..last_seq)                       | 4757     | 4757    | t
+ 15 | outbox rows per seq (expect exactly 1 each)                  | 4757     | 4757    | t
+
+RESULT: all consistency checks passed
+ status  | orders | tickets 
+---------+--------+---------
+ expired |   1372 |    2462
+ paid    |   1658 |    2956
+
+  status   | seats 
+-----------+-------
+ available |  7044
+ sold      |  2956
+
+  status   | needs_refund | payments | amount  
+-----------+--------------+----------+---------
+ failed    | f            |      350 | 1601250
+ succeeded | f            |     1658 | 7841820
+ succeeded | t            |       28 |  158970
+

@@ -1,0 +1,31 @@
+ total_ms | pct | calls | mean_ms | rows  |                                                                              query                                                                               
+----------+-----+-------+---------+-------+------------------------------------------------------------------------------------------------------------------------------------------------------------------
+     3787 |  10 |  7004 |    0.54 |  6018 | INSERT INTO idempotency_keys (user_id, key, request_hash, status, owner_token, locked_until) VALUES ($1, $2, $3, $6, $4, now() + make_interval(secs => $5)) ON C
+     3454 |   9 |   445 |    7.76 | 28044 | COPY "access_logs"("ts", "request_id", "service", "instance_id", "level", "method", "path", "status", "duration_ms", "user_id", "message", "extra") FROM STDIN (
+     2970 |   8 |  7229 |    0.41 |  7229 | INSERT INTO order_items (order_id, event_id, seat_id, zone_code, unit_price) VALUES ($1, $2, $3, $4, $5)
+     2867 |   8 |  4131 |    0.69 |  4131 | INSERT INTO orders (user_id, event_id, status, quantity, subtotal, service_fee, total, hold_expires_at, request_id) VALUES ($1, $2, $9, $3, $4, $5, $6, now() + 
+     2796 |   8 |  5554 |    0.50 | 13853 | WITH c AS (SELECT clock_timestamp() AS at), box AS ( INSERT INTO outbox (event_id, topic, payload, created_at) SELECT CAST($1 AS bigint), $7, jsonb_build_object
+     1806 |   5 |  8280 |    0.22 | 14371 | SELECT i.seat_id, i.zone_code, s.row_label, s.seat_number, i.unit_price FROM order_items i JOIN seats s ON s.id = i.seat_id WHERE i.order_id = $1 ORDER BY i.sea
+     1620 |   4 |  4131 |    0.39 |  7229 | UPDATE seats SET status = $3, order_id = $1, updated_at = now() WHERE id = ANY($2) AND status = $4
+     1562 |   4 |  1217 |    1.28 |  1217 | WITH pending AS ( SELECT id, event_id FROM outbox WHERE seq IS NULL ORDER BY id LIMIT $1 FOR UPDATE ), numbered AS ( SELECT id, event_id, row_number() OVER (PAR
+     1464 |   4 |  5021 |    0.29 |  5021 | UPDATE idempotency_keys SET status = $5, response_status = $1, response_body = CAST($2 AS jsonb) WHERE id = $3 AND owner_token = $4 AND status = $6 RETURNING id
+     1447 |   4 |  3866 |    0.37 |  3866 | SELECT id, order_id, status, amount FROM payments WHERE provider_payment_id = $1 FOR UPDATE
+     1240 |   3 |  5021 |    0.25 |  5021 | SELECT COALESCE(sum(quantity), $3) FROM orders WHERE user_id = $1 AND event_id = $2 AND status IN ($4, $5)
+     1130 |   3 |  8280 |    0.14 |  8280 | SELECT id, event_id, user_id, status, quantity, subtotal, service_fee, total, hold_expires_at, created_at, paid_at, closed_at FROM orders WHERE id = $1
+      867 |   2 |  2496 |    0.35 |  4386 | SELECT s.id, s.zone_code, s.status, z.price FROM seats s JOIN zones z ON z.id = s.zone_id WHERE s.event_id = $1 AND s.zone_code = $2 AND s.status = $4 ORDER BY 
+      849 |   2 |  8280 |    0.10 |  4286 | SELECT provider_payment_id AS payment_id, status, amount, needs_refund, created_at FROM payments WHERE order_id = $1 ORDER BY id
+      836 |   2 |  1855 |    0.45 |  1855 | INSERT INTO payments (order_id, provider_payment_id, amount, request_id) VALUES ($1, $2, $3, $4)
+(15 rows)
+
+      relname       | seq_scan | seq_tup_read | idx_scan | writes 
+--------------------+----------+--------------+----------+--------
+ payments           |       57 |        52002 |    15842 |   3708
+ events             |    15922 |        48852 |        0 |    858
+ alerts             |       30 |         2420 |      565 |    534
+ seat_events        |        0 |            0 |     2511 |  27704
+ sessions           |        0 |            0 |     3777 |      0
+ outbox             |        0 |            0 |    19189 |  16660
+ metrics_per_second |        0 |            0 |      875 |    295
+ order_items        |        0 |            0 |    11927 |  11488
+(8 rows)
+

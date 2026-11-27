@@ -1,0 +1,111 @@
+ts,state,wait_event_type,wait_event,sessions
+1795803790,idle,Client,ClientRead,12
+1795803794,active,,,4
+1795803794,active,Client,ClientRead,12
+1795803794,idle,Client,ClientRead,15
+1795803794,idle in transaction,,,1
+1795803794,idle in transaction,Client,ClientRead,37
+1795803798,active,,,5
+1795803798,active,Client,ClientRead,4
+1795803798,active,IO,WALSync,1
+1795803798,active,LWLock,WALWrite,5
+1795803798,idle,Client,ClientRead,20
+1795803798,idle in transaction,Client,ClientRead,34
+1795803804,active,,,17
+1795803804,active,Client,ClientRead,1
+1795803804,active,IO,DataFileRead,1
+1795803804,active,IPC,BufferIO,1
+1795803804,active,LWLock,WALWrite,6
+1795803804,idle,,,1
+1795803804,idle,Client,ClientRead,20
+1795803804,idle in transaction,,,2
+1795803804,idle in transaction,Client,ClientRead,20
+1795803808,active,,,11
+1795803808,active,LWLock,BufferMapping,1
+1795803808,idle,Client,ClientRead,23
+1795803808,idle in transaction,,,1
+1795803808,idle in transaction,Client,ClientRead,33
+1795803813,active,,,5
+1795803813,active,IO,DataFileRead,1
+1795803813,active,IO,WALSync,1
+1795803813,active,LWLock,WALWrite,1
+1795803813,idle,,,1
+1795803813,idle,Client,ClientRead,20
+1795803813,idle in transaction,Client,ClientRead,41
+1795803818,active,IO,WALSync,1
+1795803818,active,LWLock,WALWrite,4
+1795803818,idle,Client,ClientRead,21
+1795803818,idle in transaction,Client,ClientRead,43
+1795803822,active,,,4
+1795803822,idle,Client,ClientRead,23
+1795803822,idle in transaction,Client,ClientRead,42
+1795803827,active,,,5
+1795803827,active,Client,ClientRead,1
+1795803827,idle,Client,ClientRead,27
+1795803827,idle in transaction,,,1
+1795803827,idle in transaction,Client,ClientRead,36
+1795803831,active,,,4
+1795803831,active,Client,ClientRead,3
+1795803831,idle,Client,ClientRead,29
+1795803831,idle in transaction,,,2
+1795803831,idle in transaction,Client,ClientRead,30
+1795803831,idle in transaction,IO,WALSync,1
+1795803836,active,,,6
+1795803836,active,LWLock,BufferContent,3
+1795803836,active,LWLock,WALWrite,1
+1795803836,active,Timeout,SpinDelay,13
+1795803836,idle,Client,ClientRead,15
+1795803836,idle in transaction,Client,ClientRead,31
+1795803841,active,,,2
+1795803841,idle,Client,ClientRead,28
+1795803841,idle in transaction,Client,ClientRead,39
+1795803845,active,,,6
+1795803845,active,LWLock,WALWrite,1
+1795803845,idle,,,1
+1795803845,idle,Client,ClientRead,27
+1795803845,idle in transaction,Client,ClientRead,35
+1795803850,active,,,7
+1795803850,active,IO,WALSync,1
+1795803850,idle,Client,ClientRead,17
+1795803850,idle in transaction,,,1
+1795803850,idle in transaction,Client,ClientRead,43
+1795803855,idle,Client,ClientRead,24
+1795803855,idle in transaction,Client,ClientRead,45
+1795803860,active,,,3
+1795803860,active,Client,ClientRead,1
+1795803860,active,IO,WALSync,1
+1795803860,active,LWLock,WALWrite,9
+1795803860,idle,Client,ClientRead,23
+1795803860,idle in transaction,,,1
+1795803860,idle in transaction,Client,ClientRead,31
+1795803865,active,,,7
+1795803865,active,LWLock,WALWrite,2
+1795803865,idle,Client,ClientRead,23
+1795803865,idle in transaction,Client,ClientRead,38
+1795803871,active,,,25
+1795803871,active,IO,WALSync,1
+1795803871,active,LWLock,WALWrite,3
+1795803871,active,Lock,transactionid,2
+1795803871,idle,,,2
+1795803871,idle,Client,ClientRead,14
+1795803871,idle in transaction,,,1
+1795803871,idle in transaction,Client,ClientRead,21
+1795803876,active,,,26
+1795803876,active,Lock,transactionid,1
+1795803876,idle,Client,ClientRead,20
+1795803876,idle in transaction,Client,ClientRead,22
+1795803881,active,,,1
+1795803881,idle,,,1
+1795803881,idle,Client,ClientRead,31
+1795803881,idle in transaction,Client,ClientRead,36
+1795803886,active,,,29
+1795803886,active,IO,WALSync,1
+1795803886,active,LWLock,WALWrite,5
+1795803886,active,Lock,transactionid,8
+1795803886,idle,,,1
+1795803886,idle,Client,ClientRead,11
+1795803886,idle in transaction,,,1
+1795803886,idle in transaction,Client,ClientRead,13
+1795803892,active,,,17
+1795803892,idle,Client,ClientRead,47
+1795803892,idle in transaction,Client,ClientRead,5
