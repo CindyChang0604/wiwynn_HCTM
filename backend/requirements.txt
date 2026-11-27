@@ -1,5 +1,6 @@
 fastapi==0.115.14
 uvicorn[standard]==0.32.1
+websockets==17.4
 sqlalchemy[asyncio]==2.0.36
 asyncpg==0.30.0
 alembic==1.14.0

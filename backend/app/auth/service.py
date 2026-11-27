@@ -29,6 +29,7 @@ from app.core.config import get_settings
 from app.core.context import get_request_id
 from app.core.db import db_now
 from app.core.errors import AppError
+from app.realtime.hub import announce_credentials_changed
 
 USER_COLUMNS = "id, email, display_name, role, is_active, created_at"
 
@@ -101,6 +102,7 @@ async def logout(session: AsyncSession, principal: Principal) -> None:
     )
     await session.commit()
     await cache.publish_session_revoked(principal.session_id)
+    await announce_credentials_changed(sid=principal.session_id)
 
 
 async def _load_state(session: AsyncSession, claims: TokenClaims) -> tuple[bool, UserState] | None:
@@ -215,4 +217,5 @@ async def update_user(
     )
     await session.commit()
     await cache.publish_user_state(user_id, UserState(row.token_version, new_role, new_active))
+    await announce_credentials_changed(uid=user_id)
     return row

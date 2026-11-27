@@ -8,6 +8,11 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = "-ra -q"
+filterwarnings = [
+    # uvicorn 0.32 still drives websockets through its legacy API (harmless).
+    "ignore::DeprecationWarning:websockets.*",
+    "ignore::DeprecationWarning:uvicorn.protocols.websockets.*",
+]
 markers = [
     "concurrency: tests that fire many requests at once against the real database",
     "slow: long-running tests (100k-row import)",
