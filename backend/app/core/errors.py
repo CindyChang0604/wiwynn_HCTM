@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.context import get_request_id
@@ -123,6 +124,18 @@ def install_error_handlers(app: FastAPI) -> None:
             "One or more fields are invalid.",
             errors,
         )
+
+    @app.exception_handler(PoolTimeout)
+    async def _pool_timeout(_: Request, exc: PoolTimeout) -> JSONResponse:
+        # Every database connection stayed busy for DB_POOL_TIMEOUT_SECONDS:
+        # the service is overloaded, not broken. 503 + Retry-After tells
+        # clients (and load balancers) to back off and try again.
+        log.warning("database connection pool exhausted: %s", exc)
+        return problem_response(
+            503, "SERVICE_BUSY", "Service busy",
+            "The service is under heavy load; please retry shortly.",
+            headers={"Retry-After": "1"},
+        )  # fmt: skip
 
     # Unhandled exceptions are turned into 500 Problem Details by
     # RequestContextMiddleware, so the body keeps the request_id.

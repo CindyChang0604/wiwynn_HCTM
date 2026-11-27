@@ -31,7 +31,11 @@ def get_engine() -> AsyncEngine:
         if s.db_null_pool:
             kwargs["poolclass"] = NullPool
         else:
-            kwargs.update(pool_size=s.db_pool_size, max_overflow=s.db_max_overflow)
+            kwargs.update(
+                pool_size=s.db_pool_size,
+                max_overflow=s.db_max_overflow,
+                pool_timeout=s.db_pool_timeout_seconds,
+            )
         _engine = create_async_engine(s.database_url, **kwargs)
         _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)
     return _engine

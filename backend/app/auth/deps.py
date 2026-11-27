@@ -39,6 +39,15 @@ async def get_current_user(
     if claims is None:
         raise _UNAUTHENTICATED
     principal = await resolve_principal(session, claims)
+    # On a cache miss the check above ran on this request's session, which
+    # keeps its pooled connection until the transaction ends. Hand it back
+    # now: handlers may need another connection (e.g. the idempotency claim),
+    # and a request that holds one connection while waiting for a second
+    # deadlocks the pool under load (found by load test A; see
+    # tests/test_pool_starvation.py). The handler checks out a connection
+    # again on its first query.
+    if session.in_transaction():
+        await session.commit()
     if principal is None:
         raise _UNAUTHENTICATED
     request.state.user_id = principal.id

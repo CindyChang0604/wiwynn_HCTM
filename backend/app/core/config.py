@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://hctm:hctm@postgres:5432/hctm"
     db_pool_size: int = 20
     db_max_overflow: int = 10
+    # How long a request waits for a free pooled connection before it is
+    # shed with 503 SERVICE_BUSY + Retry-After (overload, not a bug).
+    db_pool_timeout_seconds: float = 10.0
     # Tests run every test in its own event loop; a pooled connection cannot
     # cross loops, so tests switch pooling off.
     db_null_pool: bool = False
