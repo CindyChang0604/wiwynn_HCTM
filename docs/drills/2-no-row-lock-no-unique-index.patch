@@ -1,0 +1,23 @@
+--- a/backend/alembic/versions/0001_initial_schema.py
++++ b/backend/alembic/versions/0001_initial_schema.py
+@@ -144,7 +144,7 @@
+ );
+ CREATE INDEX order_items_order_idx ON order_items (order_id);
+ -- Last line of defence against selling one seat twice (F3-04).
+-CREATE UNIQUE INDEX order_items_active_seat_uq ON order_items (seat_id) WHERE is_active;
++-- (drill) unique index removed
+ 
+ CREATE TABLE payments (
+     id                   BIGSERIAL PRIMARY KEY,
+--- a/backend/app/orders/service.py
++++ b/backend/app/orders/service.py
+@@ -138,8 +138,7 @@
+                 text("""SELECT s.id, s.zone_code, s.status, z.price
+                         FROM seats s JOIN zones z ON z.id = s.zone_id
+                         WHERE s.event_id = :e AND s.id = ANY(:ids)
+-                        ORDER BY s.id
+-                        FOR UPDATE OF s"""),
++                        ORDER BY s.id"""),
+                 {"e": event_id, "ids": body.seat_ids},
+             )
+         ).all()

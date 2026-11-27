@@ -1,0 +1,18 @@
+--- a/backend/app/orders/service.py
++++ b/backend/app/orders/service.py
+@@ -167,12 +167,11 @@
+                 text("""SELECT s.id, s.zone_code, s.status, z.price
+                         FROM seats s JOIN zones z ON z.id = s.zone_id
+                         WHERE s.event_id = :e AND s.zone_code = :z AND s.status = 'available'
+-                        ORDER BY s.row_label, s.seat_number, s.id
+-                        LIMIT :n
+-                        FOR UPDATE OF s SKIP LOCKED"""),
+-                {"e": event_id, "z": body.zone_code, "n": n},
++                        ORDER BY s.row_label, s.seat_number, s.id"""),
++                {"e": event_id, "z": body.zone_code},
+             )
+         ).all()
++        seats = seats[:n]  # (drill) choose in application memory, no lock
+         if len(seats) < n:
+             raise AppError(
+                 409, "INSUFFICIENT_SEATS", "Not enough seats",

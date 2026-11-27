@@ -1,0 +1,13 @@
+--- a/backend/app/orders/service.py
++++ b/backend/app/orders/service.py
+@@ -110,10 +110,6 @@
+     # transaction; the count below and the INSERT further down are therefore
+     # one atomic step. Two concurrent requests with different idempotency keys
+     # queue here instead of both seeing "0 tickets so far".
+-    await session.execute(
+-        text("SELECT pg_advisory_xact_lock(hashtext('quota'), hashtext(:k))"),
+-        {"k": f"{principal.id}:{event_id}"},
+-    )
+     held = (
+         await session.execute(
+             text("""SELECT COALESCE(sum(quantity), 0) FROM orders

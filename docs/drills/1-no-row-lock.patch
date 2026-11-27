@@ -1,0 +1,12 @@
+--- a/backend/app/orders/service.py
++++ b/backend/app/orders/service.py
+@@ -138,8 +138,7 @@
+                 text("""SELECT s.id, s.zone_code, s.status, z.price
+                         FROM seats s JOIN zones z ON z.id = s.zone_id
+                         WHERE s.event_id = :e AND s.id = ANY(:ids)
+-                        ORDER BY s.id
+-                        FOR UPDATE OF s"""),
++                        ORDER BY s.id"""),
+                 {"e": event_id, "ids": body.seat_ids},
+             )
+         ).all()
