@@ -1,0 +1,80 @@
+"""Application settings, loaded from environment variables (see .env.example)."""
+
+import socket
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # --- Runtime ---
+    app_env: str = "production"
+    instance_id: str = socket.gethostname()
+    log_level: str = "INFO"
+
+    # --- Infrastructure ---
+    database_url: str = "postgresql+asyncpg://hctm:hctm@postgres:5432/hctm"
+    db_pool_size: int = 20
+    db_max_overflow: int = 10
+    # Tests run every test in its own event loop; a pooled connection cannot
+    # cross loops, so tests switch pooling off.
+    db_null_pool: bool = False
+    redis_url: str = "redis://redis:6379/0"
+
+    # --- Auth ---
+    jwt_secret: str = "change-me"
+    access_token_ttl_seconds: int = 3600
+
+    # --- Ticketing rules ---
+    seat_hold_seconds: int = 600
+    service_fee_rate: str = "0.05"
+    max_tickets_per_order: int = 4
+    max_tickets_per_user_per_event: int = 4
+    idempotency_ttl_hours: int = 24
+
+    # --- Seat import ---
+    import_max_bytes: int = 20 * 1024 * 1024
+    import_max_rows: int = 100_000
+
+    # --- Payment mock ---
+    payment_mock_url: str = "http://payment-mock:9000"
+    payment_public_base_url: str = "http://localhost:8080"
+    payment_callback_url: str = "http://proxy/api/v1/payments/callback"
+    payment_callback_secret: str = "change-me-too"
+
+    # --- Background worker ---
+    worker_poll_interval_ms: int = 200
+    job_heartbeat_timeout_seconds: int = 30
+
+    # --- Realtime push ---
+    ws_send_queue_size: int = 256
+    ws_heartbeat_seconds: int = 5
+
+    # --- Monitoring: batched writes & alerts ---
+    batch_flush_interval_ms: int = 500
+    batch_max_size: int = 1000
+    batch_queue_max: int = 50_000
+    alert_eval_interval_seconds: int = 2
+    alert_cooldown_seconds: int = 60
+    alert_5xx_rate_threshold: float = 0.05
+    alert_p99_ms_threshold: float = 1000.0
+    alert_payment_fail_rate_threshold: float = 0.3
+    alert_clock_skew_seconds: float = 5.0
+
+    # --- Reports ---
+    report_timezone: str = "Asia/Taipei"
+
+    # --- Seed accounts (created automatically on startup) ---
+    seed_admin_email: str = "admin@hctm.local"
+    seed_admin_password: str = "Admin#2026"
+    seed_user_email: str = "user@hctm.local"
+    seed_user_password: str = "User#2026"
+    seed_viewer_email: str = "viewer@hctm.local"
+    seed_viewer_password: str = "Viewer#2026"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

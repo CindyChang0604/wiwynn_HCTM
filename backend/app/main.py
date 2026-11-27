@@ -1,0 +1,52 @@
+"""FastAPI application entry point."""
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.api.routers import health
+from app.core.db import dispose_engine, get_engine
+from app.core.errors import install_error_handlers
+from app.core.logging import setup_logging
+from app.core.middleware import RequestContextMiddleware
+from app.core.redis import close_redis
+
+API_PREFIX = "/api/v1"
+
+DESCRIPTION = """
+High-concurrency ticketing platform with real-time monitoring.
+
+* Errors use RFC 9457 Problem Details (`application/problem+json`) with a stable `code`.
+* Every response carries `X-Request-ID`; pass your own to correlate logs.
+* List endpoints use cursor pagination (`limit`, `cursor`).
+
+Conventions: see `docs/API_CONVENTIONS.md` in the repository.
+"""
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    setup_logging("api")
+    get_engine()
+    yield
+    await close_redis()
+    await dispose_engine()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="HCTM Ticketing API",
+        version="0.1.0",
+        description=DESCRIPTION,
+        lifespan=lifespan,
+        docs_url=f"{API_PREFIX}/docs",
+        redoc_url=f"{API_PREFIX}/redoc",
+        openapi_url=f"{API_PREFIX}/openapi.json",
+    )
+    install_error_handlers(app)
+    app.add_middleware(RequestContextMiddleware)
+    app.include_router(health.router)
+    return app
+
+
+app = create_app()
