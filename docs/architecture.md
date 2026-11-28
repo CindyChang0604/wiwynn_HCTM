@@ -71,4 +71,4 @@ flowchart LR
 | `payment-mock` | `services/payment-mock/` | 1 | — | 經 proxy `/payment-mock/` 存取 |
 | `migrate` | `backend/` | 一次性 | — | `alembic upgrade head` + 建立測試帳號 |
 | `postgres` | postgres:16-alpine | 1 | 5433（除錯用） | 資料存於 volume `pgdata` |
-| `redis` | redis:7-alpine | 1 | — | 不持久化；清空後系統仍正確 |
+| `redis` | redis:7-alpine | 1 | 6380（除錯用） | 不持久化；清空後系統仍正確 |
