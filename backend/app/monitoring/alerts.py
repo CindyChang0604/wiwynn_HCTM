@@ -44,6 +44,7 @@ OUTBOX_MAX_AGE_SECONDS = 5
 HOLD_RELEASE_GRACE_SECONDS = 10
 SILENT_AFTER_SECONDS = 5
 SILENT_LOOKBACK_SECONDS = 300
+REFUND_WINDOW_SECONDS = 600  # a late payment keeps the alert open this long
 
 
 @dataclass
@@ -76,14 +77,24 @@ async def _traffic(session: AsyncSession) -> list[Finding]:
     ).all()
     out: list[Finding] = []
     requests = sum(r.requests for r in rows)
-    errors = sum(r.errors_5xx for r in rows)
+    # 503 SERVICE_BUSY is load shedding (too many users, answered fast), not a
+    # fault: it gets its own rule so "overloaded" and "broken" never look alike.
+    busy = sum(int(_json(r.counters).get("error:SERVICE_BUSY", 0)) for r in rows)
+    errors = sum(r.errors_5xx for r in rows) - busy
     if requests >= MIN_REQUESTS and errors / requests > s.alert_5xx_rate_threshold:
         rate = errors / requests
         out.append(Finding("high_5xx_rate", "critical",
                            f"5xx rate {rate:.1%} over the last {WINDOW_SECONDS}s "
-                           f"(threshold {s.alert_5xx_rate_threshold:.0%})",
+                           f"(threshold {s.alert_5xx_rate_threshold:.0%}; overload 503s excluded)",
                            details={"rate": round(rate, 4), "requests": requests,
                                     "errors_5xx": errors}))  # fmt: skip
+    if requests >= MIN_REQUESTS and busy / requests > s.alert_overload_rate_threshold:
+        rate = busy / requests
+        out.append(Finding("overloaded", "warning",
+                           f"{rate:.1%} of requests shed with 503 SERVICE_BUSY over the last "
+                           f"{WINDOW_SECONDS}s: more traffic than capacity",
+                           details={"rate": round(rate, 4), "requests": requests,
+                                    "service_busy": busy}))  # fmt: skip
     hist = histogram.merge(_json(r.latency_hist) for r in rows)
     p99 = histogram.quantile(hist, 0.99)
     if requests >= MIN_REQUESTS and p99 is not None and p99 > s.alert_p99_ms_threshold:
@@ -134,9 +145,13 @@ async def _payments(session: AsyncSession) -> list[Finding]:
                       count(*) FILTER (WHERE status = 'pending'
                                          AND created_at < now() - make_interval(secs => :stuck))
                         AS stuck,
-                      min(created_at) FILTER (WHERE status = 'pending') AS oldest
+                      min(created_at) FILTER (WHERE status = 'pending') AS oldest,
+                      count(*) FILTER (WHERE needs_refund
+                                         AND updated_at > now() - make_interval(secs => :rw))
+                        AS refunds_new,
+                      count(*) FILTER (WHERE needs_refund) AS refunds_open
                     FROM payments"""),
-            {"stuck": s.alert_payment_stuck_seconds},
+            {"stuck": s.alert_payment_stuck_seconds, "rw": REFUND_WINDOW_SECONDS},
         )
     ).one()
     out: list[Finding] = []
@@ -152,6 +167,15 @@ async def _payments(session: AsyncSession) -> list[Finding]:
                            "and reconciliation could not settle them",
                            details={"stuck": r.stuck,
                                     "oldest_pending_since": str(r.oldest)}))  # fmt: skip
+    if r.refunds_new:
+        # Paid, but the hold had already expired: the buyer has no seat. There
+        # is no refund flow (README, known issues), so a person must act.
+        out.append(Finding("payments_need_refund", "critical",
+                           f"{r.refunds_new} payment(s) succeeded after the order expired in the "
+                           f"last {REFUND_WINDOW_SECONDS // 60} min: buyers paid but hold no "
+                           f"seat; {r.refunds_open} refund(s) waiting in total",
+                           details={"new": r.refunds_new,
+                                    "open": r.refunds_open}))  # fmt: skip
     return out
 
 

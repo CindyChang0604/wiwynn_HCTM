@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     alert_eval_interval_seconds: int = 2
     alert_cooldown_seconds: int = 60
     alert_5xx_rate_threshold: float = 0.05
+    alert_overload_rate_threshold: float = 0.05
     alert_p99_ms_threshold: float = 1000.0
     alert_payment_fail_rate_threshold: float = 0.3
     alert_clock_skew_seconds: float = 5.0

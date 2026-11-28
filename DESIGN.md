@@ -498,6 +498,10 @@ FAILED tests/test_authz_matrix.py::test_access[GET-/api/v1/admin/users-viewer]
 | outbox relay 停擺或 Redis 有問題 | 座位圖停在舊狀態，點了才發現已售出 | `outbox_backlog`：未推送 > 100 筆或最舊 > 5 秒 |
 | 每筆下單都得到「正確的」409 / 422（例如配位邏輯出錯） | 一直買不到 | `order_rate_drop`：下單速度不到前 5 分鐘平均的 20%，但流量還在 |
 | worker 掛掉 | 以上全部 | `instance_silent`：由 **API 副本**評估，所以 worker 自己掛了也會發出 |
+| 付款在保留過期**之後**才成功（2026-11-28 新增） | 已扣款卻沒有座位（Q1.2 的「擋不住的部分」） | `payments_need_refund`：過去 10 分鐘內有這種付款就告警（critical）；監控頁另顯示累計待退款筆數。沒有退款流程，需人工處理 |
+| 買家不停重試失敗的付款 | 一直付不了款，但每個回應都是 200 | `payment_fail_rate`：最近 2 分鐘、至少 10 筆結果中失敗超過 30% |
+
+**過載與故障分開**（2026-11-28 新增）：連線池用完時回 503 `SERVICE_BUSY`，這是刻意的快速拒絕（人太多），不是程式壞掉。它另外計數（`error:SERVICE_BUSY`），監控頁的錯誤率圖分成「5xx 故障」與「503 過載拒絕」兩條線；`high_5xx_rate` 不再計入 503，過載改由 `overloaded`（warning，超過 5% 的請求被拒）告警。否則壓測時 46% 的 503 會讓「系統故障」的 critical 告警一直亮著，真正的故障反而被淹沒。
 
 **注入演練**（`python3 scripts/drill_alert.py`，2026-11-27，Docker Desktop）：把模擬金流的處理時間調成 10 分鐘，然後下單、付款。
 

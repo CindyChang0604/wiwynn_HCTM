@@ -204,7 +204,7 @@ docker compose exec api python -m app.realtime.watch --event 1 --email viewer@hc
 
 - `GET /api/v1/admin/metrics?seconds=60`（Admin）：所有 API 副本合計的每秒 RPS、錯誤率、p50 / p95 / p99、即時連線數與業務計數，附 10 秒摘要與各程序的存活、時鐘偏差。尚未收齊所有副本資料的秒標示 `partial`。
 - `WS /ws/admin/monitor?token=`（Admin）：連上先收到 60 秒資料與進行中的告警，之後每秒推送最新指標，告警觸發或解除時立即推送。
-- `GET /api/v1/admin/alerts`、`POST /api/v1/admin/alerts/{id}/ack`：告警列表與確認。規則包括 5xx 率、p99、下單量驟降、付款失敗率、付款卡住、outbox 積壓、逾時未釋放、程序停止回報、時鐘偏差、日誌丟棄；門檻見 `.env.example` 的 `ALERT_*`。
+- `GET /api/v1/admin/alerts`、`POST /api/v1/admin/alerts/{id}/ack`：告警列表與確認。規則包括 5xx 故障率、過載拒絕率（503 `SERVICE_BUSY`，與故障分開計算）、p99、下單量驟降、付款失敗率、付款卡住、待退款（付款成功但保留已過期）、outbox 積壓、逾時未釋放、程序停止回報、時鐘偏差、日誌丟棄；門檻見 `.env.example` 的 `ALERT_*`。監控頁另顯示累計待退款筆數。
 - `GET /api/v1/admin/logs?request_id=<id>`（Admin）：一個請求在 API、worker、模擬金流留下的所有日誌，依時間排序。每個回應的 `X-Request-ID` 標頭就是它的 id。
 
 存取日誌、應用程式日誌與每秒指標都以批次寫入資料庫（`access_logs`、`metrics_per_second`）。指標怎麼算、為什麼不平均 p99、副本時鐘不準時會怎樣，見 [`DESIGN.md`](DESIGN.md) Q6。

@@ -130,7 +130,10 @@ def install_error_handlers(app: FastAPI) -> None:
         # Every database connection stayed busy for DB_POOL_TIMEOUT_SECONDS:
         # the service is overloaded, not broken. 503 + Retry-After tells
         # clients (and load balancers) to back off and try again.
+        from app.monitoring import runtime
+
         log.warning("database connection pool exhausted: %s", exc)
+        runtime.incr("error:SERVICE_BUSY")  # charted apart from real 5xx faults
         return problem_response(
             503, "SERVICE_BUSY", "Service busy",
             "The service is under heavy load; please retry shortly.",

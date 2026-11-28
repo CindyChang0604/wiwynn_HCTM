@@ -135,12 +135,18 @@ async def system_metrics(session: AsyncSession, seconds: int = 60, summary_secon
         summary["ws_connections"] = next(
             (p["ws_connections"] for p in reversed(out) if not p["partial"]), 0
         )
+    # Business state, not a per-second rate: buyers who paid after their hold
+    # expired and hold no seat (no refund flow yet; a person must act).
+    pending_refunds = (
+        await session.execute(text("SELECT count(*) FROM payments WHERE needs_refund"))
+    ).scalar_one()
     return {
         "window_seconds": seconds,
         "complete_until": complete_until,
         "points": out,
         "summary": summary,
         "instances": procs,
+        "pending_refunds": pending_refunds,
     }
 
 

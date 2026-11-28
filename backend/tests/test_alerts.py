@@ -55,6 +55,17 @@ async def test_5xx_rate_fires_once_and_is_then_just_updated(db):
     assert await db.fetchval("SELECT count(*) FROM alerts") == 1
 
 
+async def test_overload_503s_are_not_counted_as_faults(db):
+    """Shedding load with 503 SERVICE_BUSY means "too many users", not "broken"."""
+    await put_rows(db, requests=100, e5=10, counters={"error:SERVICE_BUSY": 10})
+    events = await round_()
+    (a,) = fired(events, "overloaded")
+    assert a["severity"] == "warning" and a["details"]["service_busy"] == 100
+    assert fired(events, "high_5xx_rate") == []
+    await put_rows(db, instance="api-2", requests=100, e5=20)  # real faults on top: 10%
+    assert fired(await round_(), "high_5xx_rate")
+
+
 async def test_rates_over_too_few_requests_are_ignored(db):
     await put_rows(db, seconds=[3], requests=5, e5=5)  # 100% of 5 requests
     assert fired(await round_(), "high_5xx_rate") == []
@@ -167,6 +178,39 @@ async def test_expired_holds_not_released_mean_the_worker_is_broken(paid_and_wai
     await db.execute("UPDATE alerts SET last_seen_at = now() - interval '11 seconds'")
     events = await round_()
     assert [(e, x["rule"]) for e, x in events] == [("resolved", "holds_not_released")]
+
+
+async def test_payment_failures_alert_once_enough_payments_settled(paid_and_waiting, db):
+    """Buyers keep retrying failed payments: every call is a 200, no 5xx."""
+
+    async def settle(status, n):
+        await db.execute(
+            """INSERT INTO payments (order_id, provider_payment_id, status, amount)
+               SELECT order_id, provider_payment_id || '-' || $1 || g, $1, amount
+               FROM payments, generate_series(1, $2) g WHERE status = 'pending'""",
+            status, n,
+        )  # fmt: skip
+
+    await settle("failed", 9)
+    assert fired(await round_(), "payment_fail_rate") == []  # 9 settled: too few to judge
+    await settle("succeeded", 1)
+    events = await round_()
+    (a,) = fired(events, "payment_fail_rate")
+    assert a["details"] == {"failed": 9, "succeeded": 1}
+    assert fired(events, "high_5xx_rate") == []
+
+
+async def test_a_late_payment_means_a_buyer_paid_without_a_seat(
+    paid_and_waiting, db, client, admin
+):
+    """The hold expired, then the payment succeeded: every response was a 200."""
+    await db.execute("UPDATE payments SET status = 'succeeded', needs_refund = true")
+    events = await round_()
+    (a,) = fired(events, "payments_need_refund")
+    assert a["severity"] == "critical" and a["details"] == {"new": 1, "open": 1}
+    assert fired(events, "high_5xx_rate") == []
+    r = await client.get("/api/v1/admin/metrics", headers=admin)
+    assert r.json()["pending_refunds"] == 1  # the monitoring page shows the backlog
 
 
 # ------------------------------------------------------ dedupe / no storms

@@ -53,6 +53,10 @@ class SystemMetrics(BaseModel):
     points: list[MetricPoint]
     summary: MetricSummary
     instances: list[InstanceStatus]
+    pending_refunds: int = Field(
+        description="Payments that succeeded after their order expired: the buyer paid "
+        "but holds no seat. There is no refund flow; each needs a person."
+    )
 
 
 class AlertOut(BaseModel):

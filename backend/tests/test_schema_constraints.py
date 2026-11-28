@@ -153,6 +153,8 @@ async def test_every_foreign_key_has_a_usable_index(db):
         ("seats", "order_id"),
         # "which processes are alive": monitoring page and instance_silent alert
         ("metrics_per_second", "db_received_at"),
+        # pending refunds: monitoring page every second, payments_need_refund alert
+        ("payments", "updated_at"),
     ],
 )
 async def test_hot_lookups_have_an_index(db, table, column):
