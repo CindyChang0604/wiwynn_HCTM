@@ -231,6 +231,23 @@ async def test_list_filters_and_sorts(client, make_user, login):
     assert titles(await client.get(EVENTS, params={"q": "B sh"}, headers=h)) == ["B show"]
 
 
+async def test_management_list_counts_seats_by_status_only_when_asked(client, make_user, login, db):
+    await make_user("o@x.com")
+    h = await login("o@x.com")
+    event, _ = await _create(client, h)
+    for n in range(1, 5):
+        await _add_seat(db, event["id"], number=n)
+    await db.execute("UPDATE seats SET status = 'held' WHERE seat_number = 2")
+    await db.execute("UPDATE seats SET status = 'sold' WHERE seat_number IN (3, 4)")
+
+    (plain,) = (await client.get(EVENTS, params={"mine": True}, headers=h)).json()["items"]
+    assert plain["seat_stats"] is None  # the public list does not pay for the counts
+    r = await client.get(EVENTS, params={"mine": True, "seat_stats": True}, headers=h)
+    (item,) = r.json()["items"]
+    assert item["seat_count"] == 4
+    assert item["seat_stats"] == {"available": 1, "held": 1, "sold": 2}
+
+
 async def test_paging_while_events_are_created_has_no_duplicates_or_gaps(client, make_user, login):
     """F2-03: new rows inserted mid-pagination (anywhere in the sort order) never
     cause a row to be returned twice, and every row that existed when paging

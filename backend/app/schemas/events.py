@@ -73,6 +73,12 @@ class EventPatch(BaseModel):
         return self
 
 
+class SeatStats(BaseModel):
+    available: int
+    held: int = Field(description="Held for an unpaid order (released if the hold expires).")
+    sold: int
+
+
 class EventOut(BaseModel):
     id: int
     owner_id: int
@@ -88,6 +94,9 @@ class EventOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     seat_count: int
+    seat_stats: SeatStats | None = Field(
+        None, description="Seats by status; only when listing with `seat_stats=true`."
+    )
     zones: list[ZoneOut]
 
 

@@ -38,6 +38,9 @@ async def list_events(
     venue: str | None = None,
     status: EventStatus | None = None,
     mine: bool = Query(False, description="Only events I created."),
+    seat_stats: bool = Query(
+        False, description="Include available / held / sold seat counts (management page)."
+    ),
     q: str | None = Query(None, max_length=100, description="Search title and description."),
     sale_from: datetime | None = Query(None, description="sale_start_at >= this time"),
     sale_to: datetime | None = Query(None, description="sale_start_at < this time"),
@@ -54,6 +57,7 @@ async def list_events(
     rows, next_cursor = await service.list_events(
         session, principal, limit=limit, cursor=cursor, sort=sort, category=category,
         venue=venue, status=status, mine=mine, q=q, sale_from=sale_from, sale_to=sale_to,
+        seat_stats=seat_stats,
     )  # fmt: skip
     return Page[EventOut](items=rows, next_cursor=next_cursor, has_more=next_cursor is not None)
 

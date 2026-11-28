@@ -34,6 +34,14 @@ FROM events e
 
 _VISIBLE = "(e.status = 'published' OR e.owner_id = :me OR :is_admin)"
 
+# One pass over the event's seats (index seats_alloc_idx leads with event_id).
+_SEAT_STATS = """,
+       (SELECT json_build_object(
+                 'available', count(*) FILTER (WHERE s.status = 'available'),
+                 'held', count(*) FILTER (WHERE s.status = 'held'),
+                 'sold', count(*) FILTER (WHERE s.status = 'sold'))
+        FROM seats s WHERE s.event_id = e.id) AS seat_stats"""
+
 # sort key -> (column, direction)
 _SORTS: dict[str, tuple[str, str]] = {
     "sale_start_at": ("sale_start_at", "ASC"),
@@ -49,6 +57,8 @@ def _row_to_dict(row) -> dict[str, Any]:
     d = dict(row._mapping)
     if isinstance(d["zones"], str):
         d["zones"] = json.loads(d["zones"])
+    if isinstance(d.get("seat_stats"), str):
+        d["seat_stats"] = json.loads(d["seat_stats"])
     return d
 
 
@@ -123,8 +133,12 @@ async def list_events(
     q: str | None,
     sale_from: datetime | None,
     sale_to: datetime | None,
+    seat_stats: bool = False,
 ) -> tuple[list[dict], str | None]:
-    """Keyset pagination: rows strictly after the cursor's (sort value, id)."""
+    """Keyset pagination: rows strictly after the cursor's (sort value, id).
+
+    ``seat_stats`` adds available / held / sold counts per event for the
+    management page. Off by default: the public list does not pay for it."""
     fp = fingerprint(
         sort=sort, category=category, venue=venue, status=status, mine=mine, q=q,
         sale_from=sale_from, sale_to=sale_to,
@@ -166,8 +180,12 @@ async def list_events(
         except (ValueError, TypeError, IndexError) as exc:
             raise AppError(422, "INVALID_CURSOR", "Invalid cursor") from exc
 
+    select = _EVENT_SELECT
+    if seat_stats:
+        await plan_with_actual_values(session)  # seat counts per event (§8.13)
+        select = select.replace("\nFROM events e\n", _SEAT_STATS + "\nFROM events e\n")
     sql = (
-        _EVENT_SELECT
+        select
         + "WHERE "
         + " AND ".join(where)
         + f" ORDER BY e.{col} {direction}, e.id {direction} LIMIT :limit"
