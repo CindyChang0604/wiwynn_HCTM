@@ -3,7 +3,7 @@
 
 import { get, qs, serverNow } from "../api.js";
 import { badge, clear, errorBox, field, flipClock, fmtClock, fmtDate, fmtDuration, fmtMoney, fmtNum,
-  fmtWhen, h } from "../ui.js";
+  fmtWhen, h, CATEGORIES, categoryName } from "../ui.js";
 
 export function saleState(e, now = serverNow()) {
   const start = Date.parse(e.sale_start_at), end = Date.parse(e.sale_end_at);
@@ -17,7 +17,8 @@ const DAY = 86_400_000;
 
 export async function render(root) {
   const q = h("input", { type: "search", placeholder: "標題或說明" });
-  const category = h("input", { type: "text", placeholder: "例如 concert" });
+  const category = h("select", {}, h("option", { value: "" }, "所有類別"),
+    CATEGORIES.map(([c, name]) => h("option", { value: c }, name)));
   const sort = h("select", {},
     h("option", { value: "sale_start_at" }, "開賣時間（早到晚）"),
     h("option", { value: "-sale_start_at" }, "開賣時間（晚到早）"),
@@ -84,7 +85,7 @@ export async function render(root) {
       h("td", { class: "when" }, h("b", {}, fmtClock(e.sale_start_at)), h("span", {}, fmtDate(e.sale_start_at))),
       h("td", { class: "ev" },
         h("a", { class: "title", href: `#/events/${e.id}` }, e.title),
-        h("div", { class: "small muted" }, `${e.category}・${fmtNum(e.seat_count)} 席`)),
+        h("div", { class: "small muted" }, `${categoryName(e.category)}・${fmtNum(e.seat_count)} 席`)),
       h("td", { class: "venue" }, e.venue),
       h("td", { class: "price" }, e.zones.length ? `${fmtMoney(minPrice(e))} 起` : "—"),
       status);

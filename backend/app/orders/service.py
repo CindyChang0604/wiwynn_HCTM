@@ -46,9 +46,10 @@ ACTIVE = ("pending_payment", "paid")
 async def load_order(session: AsyncSession, order_id: int) -> dict | None:
     order = (
         await session.execute(
-            text("""SELECT id, event_id, user_id, status, quantity, subtotal, service_fee, total,
-                           hold_expires_at, created_at, paid_at, closed_at
-                    FROM orders WHERE id = :id"""),
+            text("""SELECT o.id, o.event_id, e.title AS event_title, o.user_id, o.status,
+                           o.quantity, o.subtotal, o.service_fee, o.total, o.hold_expires_at,
+                           o.created_at, o.paid_at, o.closed_at
+                    FROM orders o JOIN events e ON e.id = o.event_id WHERE o.id = :id"""),
             {"id": order_id},
         )
     ).first()

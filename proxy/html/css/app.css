@@ -29,6 +29,7 @@ h2 { font-size: 1.25rem; line-height: 1.25; margin: 0 0 .7rem; }
 h3 { font-size: 1rem; margin: .9rem 0 .4rem; }
 .muted { color: var(--muted); }
 .small { font-size: .875rem; }
+.event-description { white-space: pre-wrap; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85em; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .figure { font-family: var(--num); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -179,9 +180,19 @@ textarea { min-height: 6rem; }
 .dd-list.small .dd-opt { min-height: 34px; padding: .3rem .6rem; font-size: .875rem; }
 input[type="checkbox"], input[type="radio"] { min-height: 0; accent-color: var(--ink); }
 .field { display: grid; gap: .3rem; margin-bottom: .9rem; min-width: 0; }
+.seat-import-form { display: grid; gap: .2rem; min-width: 0; }
+.seat-import-form .field, .seat-import-form .field > input, .seat-import-form .field > select { width: 100%; min-width: 0; }
+.seat-import-form input[type="file"] { overflow: hidden; text-overflow: ellipsis; }
+.seat-import-samples { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0 0 .9rem; }
+.seat-import-samples > span { flex: 0 0 100%; font-size: .875rem; }
+.seat-import-panel { min-width: 0; }
 .row.fields { flex-wrap: wrap; align-items: flex-start; }
 .row.fields > .field { flex: 1 1 220px; }
 .table.zones input { width: 100%; min-width: 5rem; }
+button.add-zone { margin-top: .6rem; }
+.form-actions { display: flex; justify-content: flex-end; gap: .75rem; margin-top: 1.5rem; padding-top: 1.25rem;
+  border-top: 1px solid var(--line); }
+.form-actions button { min-width: 8rem; }
 .field > span { font-weight: 500; font-size: .875rem; }
 .field small { color: var(--muted); }
 .filters { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end; margin-bottom: 1.5rem; }

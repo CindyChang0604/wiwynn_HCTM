@@ -62,6 +62,14 @@ export const STATUS_TEXT = {
 };
 export const statusText = (s) => STATUS_TEXT[s] || s;
 
+// Event categories: the code is stored, the name is shown. Keep in step with
+// CATEGORIES in backend/app/schemas/events.py, which rejects any other code.
+export const CATEGORIES = [
+  ["concert", "演唱會"], ["classical", "音樂會"], ["theatre", "戲劇"],
+  ["sports", "體育"], ["exhibition", "展覽"], ["other", "其他"],
+];
+export const categoryName = (code) => CATEGORIES.find(([c]) => c === code)?.[1] ?? code;
+
 export function field(label, input, hint) {
   return h("label", { class: "field" }, h("span", {}, label), input, hint ? h("small", {}, hint) : null);
 }

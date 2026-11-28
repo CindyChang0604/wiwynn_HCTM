@@ -35,7 +35,7 @@ export async function list(root, scope, title = "我的訂單") {
     } }, "取消") : null;
     return h("tr", {},
       h("td", {}, h("a", { href: `#/orders/${o.id}` }, `#${o.id}`)),
-      h("td", {}, h("a", { href: `#/events/${o.event_id}` }, `活動 ${o.event_id}`)),
+      h("td", {}, h("a", { href: `#/events/${o.event_id}` }, o.event_title || `活動 ${o.event_id}`)),
       h("td", {}, o.items.map((i) => `${i.zone_code} ${i.row_label}-${i.seat_number}`).join("、")),
       h("td", { class: "num" }, fmtMoney(o.total)),
       h("td", {}, badge(statusText(o.status), o.status)),

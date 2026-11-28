@@ -4,6 +4,18 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 EventStatus = Literal["draft", "published"]
+# Event categories: the code is stored, the name is shown. Keep in step with
+# CATEGORIES in proxy/html/js/ui.js.
+CATEGORIES: dict[str, str] = {
+    "concert": "演唱會",
+    "classical": "音樂會",
+    "theatre": "戲劇",
+    "sports": "體育",
+    "exhibition": "展覽",
+    "other": "其他",
+}
+Category = Literal["concert", "classical", "theatre", "sports", "exhibition", "other"]
+assert set(Category.__args__) == set(CATEGORIES)  # type: ignore[attr-defined]
 SortKey = Literal["sale_start_at", "-sale_start_at", "created_at", "-created_at", "title", "-title"]
 
 
@@ -22,7 +34,7 @@ class ZoneOut(BaseModel):
 class EventCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field("", max_length=5000)
-    category: str = Field(min_length=1, max_length=50)
+    category: Category
     venue: str = Field(min_length=1, max_length=200)
     sale_start_at: datetime
     sale_end_at: datetime
@@ -51,7 +63,7 @@ class EventPatch(BaseModel):
 
     title: str | None = Field(None, min_length=1, max_length=200)
     description: str | None = Field(None, max_length=5000)
-    category: str | None = Field(None, min_length=1, max_length=50)
+    category: Category | None = None
     venue: str | None = Field(None, min_length=1, max_length=200)
     sale_start_at: datetime | None = None
     sale_end_at: datetime | None = None

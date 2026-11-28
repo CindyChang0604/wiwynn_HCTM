@@ -35,7 +35,7 @@ CREATORS = frozenset({"admin", "owner", "other"})  # roles admin + user
 OWNER_OR_ADMIN = frozenset({"admin", "owner"})
 
 EVENT_BODY = {
-    "title": "t", "category": "c", "venue": "v",
+    "title": "t", "category": "concert", "venue": "v",
     "sale_start_at": "2027-01-01T00:00:00Z", "sale_end_at": "2027-01-02T00:00:00Z",
     "zones": [{"zone_code": "A", "price": 100}],
 }  # fmt: skip

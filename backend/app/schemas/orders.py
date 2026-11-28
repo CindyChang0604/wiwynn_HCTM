@@ -50,6 +50,7 @@ class PaymentOut(BaseModel):
 class OrderOut(BaseModel):
     id: int
     event_id: int
+    event_title: str
     user_id: int
     status: OrderStatus
     quantity: int

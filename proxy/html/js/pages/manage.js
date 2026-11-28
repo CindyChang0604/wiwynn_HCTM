@@ -5,7 +5,7 @@
 import { api, download, get, qs } from "../api.js";
 import { isAdmin } from "../app.js";
 import { badge, clear, errorBox, errorMessage, field, fmtTime, h, isoToLocalInput,
-  localInputToIso, statusText, toast } from "../ui.js";
+  localInputToIso, statusText, toast, CATEGORIES } from "../ui.js";
 
 export function render(root, params, view) {
   if (view === "list") return list(root);
@@ -75,7 +75,12 @@ async function form(root, eventId) {
   const draft = !event || event.status === "draft";
   const inp = (name, value, attrs = {}) => h("input", { name, value: value ?? "", ...attrs });
   const title = inp("title", event?.title, { required: true, maxlength: 200 });
-  const category = inp("category", event?.category, { required: true, maxlength: 50 });
+  // An event saved before the list existed keeps its old value as an extra option.
+  const legacy = event?.category && !CATEGORIES.some(([c]) => c === event.category);
+  const category = h("select", { name: "category", required: true },
+    h("option", { value: "", disabled: true, selected: !event }, "請選擇類別"),
+    CATEGORIES.map(([c, name]) => h("option", { value: c, selected: c === event?.category }, name)),
+    legacy ? h("option", { value: event.category, selected: true }, event.category) : null);
   const venue = inp("venue", event?.venue, { required: true, maxlength: 200 });
   const description = h("textarea", { rows: 3, maxlength: 5000 }, event?.description || "");
   const start = inp("start", isoToLocalInput(event?.sale_start_at), { type: "datetime-local", required: true });
@@ -139,9 +144,10 @@ async function form(root, eventId) {
         h("div", { class: "table-wrap" }, h("table", { class: "table compact zones" },
           h("thead", {}, h("tr", {}, h("th", {}, "代碼"), h("th", {}, "名稱"), h("th", {}, "票價（元）"))),
           zonesBody)),
-        draft ? h("button", { type: "button", class: "small", onclick: () => addZone() }, "＋ 新增區域") : null,
+        draft ? h("button", { type: "button", class: "small add-zone", onclick: () => addZone() }, "＋ 新增區域") : null,
         msg,
-        h("button", { type: "submit", class: "primary" }, event ? "儲存變更" : "建立草稿")),
+        h("div", { class: "form-actions" },
+          h("button", { type: "submit", class: "primary" }, event ? "儲存變更" : "建立草稿"))),
       event ? importPanel(event) : h("section", { class: "card muted" }, "建立後即可上傳座位檔。")));
   if (!draft) for (const i of zonesBody.querySelectorAll("input")) i.disabled = true;
 
@@ -182,9 +188,10 @@ function importPanel(event) {
     h("option", { value: "all_or_nothing" }, "全有或全無（有任何錯誤就整批不匯入）"),
     h("option", { value: "skip_invalid" }, "略過錯誤列（合格的照常匯入）"));
   const status = h("div");
-  const panel = h("section", { class: "card" },
+  const panel = h("section", { class: "card seat-import-panel" },
     h("h2", {}, "座位匯入"),
     event.status !== "draft" ? h("p", { class: "muted" }, "活動已發布，不能再匯入座位。") : h("form", {
+      class: "seat-import-form",
       onsubmit: async (ev) => {
         ev.preventDefault();
         if (!file.files[0]) return;
@@ -199,6 +206,11 @@ function importPanel(event) {
       },
     }, field("座位檔（CSV 或 JSON，最大 20 MB / 10 萬列）", file,
       "欄位：zone_code,row_label,seat_number"), field("模式", mode),
+      h("div", { class: "seat-import-samples" },
+        h("span", {}, "下載範例："),
+        h("a", { class: "button small", href: "/samples/seats_small.csv", download: "seats_small.csv" }, "少量座位 CSV"),
+        h("a", { class: "button small", href: "/samples/seats_10k.csv", download: "seats_10k.csv" }, "10,000 座位 CSV"),
+        h("small", { class: "muted" }, "範例區域代碼為 VIP、A、B，匯入前請先在活動中建立這些區域。")),
       h("button", { type: "submit", class: "primary" }, "上傳並匯入")),
     status,
     h("p", { class: "muted small" }, `目前座位數：${event.seat_count}`));

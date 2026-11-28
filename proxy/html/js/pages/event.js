@@ -5,7 +5,7 @@ import { canBuy, isAdmin, route } from "../app.js";
 import { SeatCanvas } from "../seatmap.js";
 import { SeatStream } from "../stream.js";
 import { badge, clear, errorBox, errorMessage, field, flipClock, fmtMoney, fmtWhen, h, statusText,
-  toast } from "../ui.js";
+  toast, categoryName } from "../ui.js";
 import { saleState } from "./events.js";
 
 const MAX_TICKETS = 4;
@@ -59,9 +59,9 @@ export async function render(root, { id }) {
       h("div", {},
         h("a", { class: "back", href: "#/events" }, "回活動列表"),
         h("h1", {}, event.title, badge(saleLabel, saleKind)),
-        h("p", { class: "muted" }, `${event.venue}・${event.category}・販售 ${fmtWhen(event.sale_start_at)}`
+        h("p", { class: "muted" }, `${event.venue}・${categoryName(event.category)}・販售 ${fmtWhen(event.sale_start_at)}`
           + ` 到 ${fmtWhen(event.sale_end_at)}`),
-        event.description ? h("p", { style: { marginTop: ".5rem", maxWidth: "70ch" } }, event.description) : null),
+        event.description ? h("p", { class: "event-description", style: { marginTop: ".5rem", maxWidth: "70ch" } }, event.description) : null),
       h("div", { class: "row wrap" }, conn, seqText, mayReport ? reportButton(eventId) : null)),
     h("div", { class: "layout-2" },
       h("section", { class: "seatmap-panel", "aria-label": "座位圖" },
