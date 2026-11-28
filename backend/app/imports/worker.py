@@ -127,8 +127,10 @@ async def _ensure_claim(session: AsyncSession, job_id: int, token: str) -> None:
     """Stop a reclaimed worker before it reads job data or changes the event."""
     current = (
         await session.execute(
-            text("SELECT 1 FROM import_jobs WHERE id = :id AND locked_by = :token "
-                 "AND status = 'running'"),
+            text(
+                "SELECT 1 FROM import_jobs WHERE id = :id AND locked_by = :token "
+                "AND status = 'running'"
+            ),
             {"id": job_id, "token": token},
         )
     ).scalar_one_or_none()
