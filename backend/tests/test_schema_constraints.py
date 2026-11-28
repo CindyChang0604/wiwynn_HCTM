@@ -166,3 +166,16 @@ async def test_hot_lookups_have_an_index(db, table, column):
         column,
     )
     assert found >= 1, f"{table}({column}) has no index"
+
+
+async def test_connections_plan_with_actual_parameters():
+    """Generic plans ignore parameter values; with seats spread very unevenly
+    over events, "count seats of event $1" became a full parallel scan
+    (LOADTEST.md §8.13). Every pooled connection must plan per call."""
+    from sqlalchemy import text
+
+    from app.core.db import get_sessionmaker
+
+    async with get_sessionmaker()() as session:
+        mode = (await session.execute(text("SHOW plan_cache_mode"))).scalar_one()
+    assert mode == "force_custom_plan"

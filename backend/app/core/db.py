@@ -27,7 +27,17 @@ def get_engine() -> AsyncEngine:
     global _engine, _sessionmaker
     if _engine is None:
         s = get_settings()
-        kwargs: dict = {"pool_pre_ping": True}
+        # force_custom_plan: plan every statement with its actual parameters.
+        # asyncpg prepares statements; after five runs PostgreSQL may switch to
+        # a generic plan that ignores the values. Seats are very unevenly
+        # spread over events (one event can hold 1.25 M seats, most hold a few
+        # thousand), and the generic plan for "count seats of event $1" is a
+        # parallel scan of the whole table (LOADTEST.md §8.13). Planning these
+        # short queries costs well under a millisecond.
+        kwargs: dict = {
+            "pool_pre_ping": True,
+            "connect_args": {"server_settings": {"plan_cache_mode": "force_custom_plan"}},
+        }
         if s.db_null_pool:
             kwargs["poolclass"] = NullPool
         else:
