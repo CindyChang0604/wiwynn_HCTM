@@ -227,15 +227,15 @@ WITH due AS (
     WHERE status = 'pending_payment' AND hold_expires_at <= now()
     ORDER BY hold_expires_at
     LIMIT :batch
-    FOR UPDATE SKIP LOCKED)                                     -- 第 271 行
+    FOR UPDATE SKIP LOCKED)                                     -- 第 273 行
 UPDATE orders o SET status = 'expired', ...
 FROM due
-WHERE o.id = due.id AND o.status = 'pending_payment'           -- 第 275 行（讓它正確的那一行）
+WHERE o.id = due.id AND o.status = 'pending_payment'           -- 第 277 行（讓它正確的那一行）
 RETURNING o.id
 ```
 
-- 第 271 行：兩個 worker 同時掃描時，A 已鎖住的列 B 會**略過**而不是等待，兩者自然分到不同的訂單。
-- **第 275 行是讓它正確的那一行**：即使沒有 `SKIP LOCKED`（例如 B 在 A 提交後才讀到同一列），條件 `status = 'pending_payment'` 也讓第二次更新影響 0 列。後續的座位釋放只處理 `RETURNING` 回來的訂單，所以不會重複釋放。
+- 第 273 行：兩個 worker 同時掃描時，A 已鎖住的列 B 會**略過**而不是等待，兩者自然分到不同的訂單。
+- **第 277 行是讓它正確的那一行**：即使沒有 `SKIP LOCKED`（例如 B 在 A 提交後才讀到同一列），條件 `status = 'pending_payment'` 也讓第二次更新影響 0 列。後續的座位釋放只處理 `RETURNING` 回來的訂單，所以不會重複釋放。
 - 釋放座位同樣是條件式更新：`UPDATE seats … WHERE order_id = ANY(:ids) AND status = 'held'`。
 
 測試：`test_two_expiry_workers_release_each_order_once`。4 個逾時任務同時處理 20 筆到期訂單，結果恰好 20 筆 `expired`、20 筆座位釋放事件。
@@ -464,7 +464,7 @@ FAILED tests/test_authz_matrix.py::test_access[GET-/api/v1/admin/users-viewer]
 **最容易漏掉授權檢查的端點：匯入 job 的進度與錯誤報告**（`GET /seat-imports/{job_id}`、`/seat-imports/{job_id}/errors`）。
 
 - 原因：路徑以 `job_id` 而非 `event_id` 定位，資源的擁有者不在路徑上。開發者很容易只放一個「已登入」的檢查，卻忘了回頭查 job 所屬活動的擁有者。而錯誤報告含有原始資料列，一旦漏檢就會外洩別人活動的座位內容；job id 又是連號，很容易被列舉。
-- 本專案的做法：`_job_for_reader` 一律 join `events` 檢查擁有者或 Admin；非擁有者回 404 而非 403，不透露 job 是否存在。授權矩陣以「其他 User」身分實際呼叫這兩個端點驗證（目前共 16 個路由 × 5 種身分，82 個案例）。
+- 本專案的做法：`_job_for_reader` 一律 join `events` 檢查擁有者或 Admin；非擁有者回 404 而非 403，不透露 job 是否存在。授權矩陣以「其他 User」身分實際呼叫這兩個端點驗證（2026-11-28 共 28 個路由 × 5 種身分，140 個案例）。
 - 其次是**金流回呼**（P4）：它沒有使用者身分，必須改用 HMAC 簽章驗證，最容易被當成「內部端點」而不設防。
 
 ## 6. Q6 監控數據
@@ -474,7 +474,7 @@ FAILED tests/test_authz_matrix.py::test_access[GET-/api/v1/admin/users-viewer]
 | 指標 | 資料來源（量測層） | 時間窗口 | 儲存 | 全系統怎麼算 |
 | --- | --- | --- | --- | --- |
 | RPS | 每個 API 副本的請求 middleware（`app/core/middleware.py` → `app/monitoring/metrics.py` `observe_request`），以**請求結束時**的牆鐘整秒分桶；`/healthz`、`/readyz`、指標 API 本身不計 | 1 秒 | `metrics_per_second`，主鍵 `(ts, instance_id)`，每副本每秒一列 | 同一秒各副本的 `requests` **加總** |
-| 錯誤率 | 同上，分別計數 4xx、5xx | 1 秒；摘要取最近 10 個完整秒 | 存**分子與分母**（`errors_4xx`、`errors_5xx`、`requests`），不存比率 | 先各自加總再相除；不平均各副本的比率 |
+| 錯誤率 | 同上，分別計數 4xx、5xx；5xx 之中的 503 `SERVICE_BUSY`（過載時的快速拒絕）另計於 `counters` 的 `error:SERVICE_BUSY`，圖表與告警把它和真正的故障分開（6.2） | 1 秒；摘要取最近 10 個完整秒 | 存**分子與分母**（`errors_4xx`、`errors_5xx`、`requests`），不存比率 | 先各自加總再相除；不平均各副本的比率 |
 | p50 / p95 / p99 | 同上，延遲寫入**固定邊界的直方圖**（`app/monitoring/histogram.py`，1ms–10s 共 23 桶） | 1 秒；摘要合併 10 秒的直方圖 | `latency_hist`（jsonb，只存非零桶） | **合併直方圖後**再算分位數，桶內線性內插，誤差不超過該桶寬度。不平均各副本的 p99（`test_merged_p99_is_not_the_average_of_replica_p99s`：平均法會高估約 50 倍） |
 | 即時連線數 | 每個副本 WebSocket hub 的 gauge（`Hub.connection_count`），每秒寫入時取樣 | 瞬時值 | `ws_connections` | 同一秒各副本加總 |
 | 業務指標 | 程式內計數：`orders_created`、`tickets_held`、`error:<code>`（如 `error:SEAT_UNAVAILABLE` 即座位衝突）、`payment_<結果>`、`holds_expired`、`reconcile_<結果>`、`outbox_published`、`logs_dropped` | 1 秒 | `counters`（jsonb） | 各副本加總 |
@@ -550,7 +550,11 @@ RESULT: alert 61.1s after the payment started (threshold ALERT_PAYMENT_STUCK_SEC
 - 客戶端的延遲包含網路與 nginx，所以通常比伺服器高。
 - 伺服器的 5xx 若少於客戶端看到的錯誤，差額就是 API 之前就失敗的請求，應去看 nginx 日誌。
 
-壓測後的一致性檢查一律以資料庫為準（Q1：一座位至多一筆有效訂單、座位與訂單狀態一致）。實測對照見 LOADTEST.md（P9）。
+壓測後的一致性檢查一律以資料庫為準（Q1：一座位至多一筆有效訂單、座位與訂單狀態一致）。
+
+**壓測中實際遇到的兩次不一致**：
+- **成交筆數，相信資料庫**：第五次壓測情境 A，壓測端只統計到 907 筆付款成功，資料庫是 1,640 筆。差額是壓測端在 20 秒內等不到付款結果就放棄計數（「等不到付款結果」1,019 筆），付款其實已完成；一致性檢查以資料庫的 1,640 筆核對實收金額，完全相符（LOADTEST.md §8.14）。
+- **使用者看到的錯誤，相信壓測端**：第三次壓測，壓測端收到 13,870 個 502，API 的指標與日誌卻幾乎沒有錯誤，因為這些請求在 nginx 就失敗了，根本沒進到 API。只看伺服器端的錯誤率會以為系統健康；兩邊的差額正是指向 nginx 的線索（LOADTEST.md §8.9、§8.10）。
 
 ## 7. 替代方案與取捨總表
 
@@ -604,6 +608,8 @@ RESULT: alert 61.1s after the payment started (threshold ALERT_PAYMENT_STUCK_SEC
 | 副本時鐘不準 | 標示 `partial` + `clock_skew` 告警，不自動平移 | 依估計偏差自動校正 ts | 不掩蓋需要修的錯誤 | `test_a_replica_20_seconds_slow_backfills_the_past` |
 | 告警評估者 | worker 與所有 API 副本都嘗試，每輪 Redis `SET NX` 選一個 | 只在 worker 評估 | worker 掛掉時仍有人發出告警 | `test_an_api_replica_alerts_when_the_worker_is_dead` |
 | 告警去重 | 部分唯一索引（每個 key 至多一筆進行中）+ 消失 10 秒才解除 + 60 秒冷卻內靜默重開 | 每次評估都通知；只靠程式判斷 | 不洗版；多個評估者同時寫入也只有一筆 | `test_concurrent_evaluators_open_one_alert`、`test_flapping_within_the_cooldown_reopens_silently` |
+| 過載與故障的告警 | 503 `SERVICE_BUSY` 另計，`high_5xx_rate`（critical）不計入，另由 `overloaded`（warning）告警 | 所有 5xx 一起算 | 多一條規則與一個計數；換得壓測時 46% 的過載拒絕不會讓「故障」告警一直亮著，真正的故障不被淹沒 | `test_overload_503s_are_not_counted_as_faults` |
+| 遲到付款（已扣款、無座位） | `payments_need_refund` 告警（過去 10 分鐘有新案例）＋監控頁顯示累計待退款筆數 | 只記在 `payments.needs_refund`，等人去查 | 每秒多一次走部分索引的計數；沒有退款流程時，至少讓人立刻知道要處理 | `test_a_late_payment_means_a_buyer_paid_without_a_seat` |
 | 模擬金流的日誌 | 它自己以 `COPY` 寫入同一張 `access_logs` | 只輸出到 stdout | 一個 request_id 能查到金流端發生的事；真實金流的日誌拿不到，屆時改記錄我們這端的呼叫與回呼 | 手動驗證 + `test_one_request_across_services_in_time_order` |
 
 | 報表的產生方式 | 同步：請求中產生，寫成暫存檔再串流回傳 | 背景 job：建立匯出 job，完成後以連結下載 | 50 萬筆約 55 秒，在 nginx 的 300 秒逾時內，實作與使用都簡單；代價是等待期間沒有進度。若資料再多一個數量級或要排程寄送，改成背景 job（可沿用座位匯入的 job 機制）。見 §8 | `test_reports.py`、LOADTEST.md §3 |
