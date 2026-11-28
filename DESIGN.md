@@ -1,7 +1,7 @@
 # DESIGN
 
 > 本文件回答測試需求第八節的設計問答（Q1–Q6），並列出設計假設、替代方案、取捨與驗證方式。
-> 每個答案都附上程式檔案與行號、測試名稱或量測數據；標示 `TODO(Px)` 的段落會在對應開發階段完成時回填。
+> 每個答案都附上程式檔案與行號、測試名稱或量測數據。
 
 ## 0. 設計假設
 
@@ -30,22 +30,22 @@
 
 ### 1.1 指定座位購買的完整路徑與保護範圍
 
-`POST /api/v1/events/{id}/orders`，body `{"seat_ids": [...]}`，標頭 `Idempotency-Key`。行號為撰寫當下的版本。
+`POST /api/v1/events/{id}/orders`，body `{"seat_ids": [...]}`，標頭 `Idempotency-Key`。行號已於 2026-11-28 依目前程式重新核對。
 
 | 步驟 | 位置 | 做什麼 |
 | --- | --- | --- |
-| 1 | `backend/app/api/routers/orders.py:73` | 驗證 Idempotency-Key |
-| 2 | `orders.py:77` → `app/orders/idempotency.py:83` | 冪等紀錄 `INSERT … ON CONFLICT DO NOTHING`（獨立短交易，立即提交） |
-| 3 | `orders.py:82` → `app/orders/service.py:84` `place_order` | **開始主交易**（同一個 session，尚未提交） |
-| 4 | `service.py:95–106` | 讀活動：須為已發布，且以**資料庫時鐘**判斷在開賣時間內 |
-| 5 | `service.py:108–130` | **取得限購保護**：`pg_advisory_xact_lock(使用者, 活動)` 後計算已持有張數（見 Q3.2） |
-| 6 | **`service.py:132–142`** | **取得座位保護**：`SELECT … WHERE id = ANY(:ids) ORDER BY s.id FOR UPDATE OF s` |
-| 7 | `service.py:153` | 在**已鎖住的最新版本**上檢查 `status = 'available'`，否則 409 `SEAT_UNAVAILABLE` |
-| 8 | `service.py:182–210` | 計價；`INSERT orders`；`INSERT order_items`（受部分唯一索引約束） |
-| 9 | `service.py:214` | `UPDATE seats SET status='held' … WHERE status='available'` |
+| 1 | `backend/app/api/routers/orders.py:81` | 驗證 Idempotency-Key |
+| 2 | `orders.py:85` → `app/orders/idempotency.py:83` | 冪等紀錄 `INSERT … ON CONFLICT DO NOTHING`（獨立短交易，立即提交） |
+| 3 | `orders.py:90` → `app/orders/service.py:87` `place_order` | **開始主交易**（同一個 session，尚未提交） |
+| 4 | `service.py:98–109` | 讀活動：須為已發布，且以**資料庫時鐘**判斷在開賣時間內 |
+| 5 | `service.py:111–133` | **取得限購保護**：`pg_advisory_xact_lock(使用者, 活動)` 後計算已持有張數（見 Q3.2） |
+| 6 | **`service.py:136–148`** | **取得座位保護**：`SELECT … WHERE id = ANY(:ids) ORDER BY s.id FOR UPDATE OF s` |
+| 7 | `service.py:156` | 在**已鎖住的最新版本**上檢查 `status = 'available'`，否則 409 `SEAT_UNAVAILABLE` |
+| 8 | `service.py:185–214` | 計價；`INSERT orders`；`INSERT order_items`（受部分唯一索引約束） |
+| 9 | `service.py:216–220` | `UPDATE seats SET status='held' … WHERE status='available'` |
 | 10 | `service.py:221` → `app/realtime/changes.py:36` | 寫 `outbox`（一則訊息）與 `seat_events`（每座位一列），**尚未編號**、不碰活動資料列；序號由 relay 在提交後指派（Q4.1） |
-| 11 | `orders.py:85` | 冪等紀錄改為 completed 並存回應（同一交易，且需 owner token 仍相符） |
-| 12 | **`orders.py:86`** | **`COMMIT`：釋放所有保護**（座位列鎖、advisory lock） |
+| 11 | `orders.py:93` | 冪等紀錄改為 completed 並存回應（同一交易，且需 owner token 仍相符） |
+| 12 | **`orders.py:94`** | **`COMMIT`：釋放所有保護**（座位列鎖、advisory lock） |
 
 **保護機制與保證（三層，任一層單獨存在都能防止重複售出）**：
 
@@ -69,7 +69,7 @@
 
 若實作是「收到成功就把訂單設為 paid、座位設為 sold」，S 就會同時屬於 A 與 B：**賣兩次**。
 
-**本系統為何擋得住**（`service.py:352`）：付款成功的處理是 `UPDATE orders SET status='paid' WHERE id = A AND status = 'pending_payment'`。A 已是 `expired`，影響 0 列，於是只把該筆付款標成 `needs_refund = true`，**不碰座位**。座位只會跟著「仍在 pending 的訂單」走。若回呼與逾時 worker **同時**執行，兩者都要更新 A 這一列，PostgreSQL 的列鎖讓它們排隊：先提交者勝，後者看到新狀態而不動作。測試：`test_late_success_after_expiry_never_sells_the_seat`、`test_payment_and_expiry_racing_agree_on_one_outcome`。
+**本系統為何擋得住**（`service.py:353`）：付款成功的處理是 `UPDATE orders SET status='paid' WHERE id = A AND status = 'pending_payment'`。A 已是 `expired`，影響 0 列，於是只把該筆付款標成 `needs_refund = true`，**不碰座位**。座位只會跟著「仍在 pending 的訂單」走。若回呼與逾時 worker **同時**執行，兩者都要更新 A 這一列，PostgreSQL 的列鎖讓它們排隊：先提交者勝，後者看到新狀態而不動作。測試：`test_late_success_after_expiry_never_sells_the_seat`、`test_payment_and_expiry_racing_agree_on_one_outcome`。
 
 **擋不住的部分**：甲已被扣款卻沒有座位。系統只標記 `needs_refund`，**退款流程尚未實作**，需人工處理（列於 README「已知問題」，監控會統計此數字）。這是刻意的取捨：在「賣兩次」與「需要退款」之間，選擇後者。
 
@@ -197,7 +197,7 @@ RESULT B: every committed change was pushed after restart (1.6s).
 
 ### 2.3 鎖位逾時使用哪一個時鐘、如何不 sleep 測試
 
-**使用資料庫（PostgreSQL）的時鐘。** 下單時寫入 `hold_expires_at = now() + make_interval(secs => SEAT_HOLD_SECONDS)`（`service.py:185`），逾時判斷是 `WHERE hold_expires_at <= now()`（`service.py` `expire_holds`），開賣時間判斷 `sale_start_at <= now() AND now() < sale_end_at` 也一樣。
+**使用資料庫（PostgreSQL）的時鐘。** 下單時寫入 `hold_expires_at = now() + make_interval(secs => SEAT_HOLD_SECONDS)`（`service.py:191`），逾時判斷是 `WHERE hold_expires_at <= now()`（`service.py` `expire_holds`），開賣時間判斷 `sale_start_at <= now() AND now() < sale_end_at` 也一樣。
 
 **理由**：
 - 寫入期限與判斷期限的是**同一個時鐘**。多個 API 副本與 worker 各自的系統時間可能不同（容器、VM 的時鐘漂移），若由應用程式計算，一台快 30 秒的 worker 就會提早 30 秒釋放別人仍在付款的座位。
@@ -248,7 +248,7 @@ RETURNING o.id
 
 | 情況 | 回傳 | 理由 |
 | --- | --- | --- |
-| **第一次已成功** | 原本的 **201 與完全相同的訂單內容**，加標頭 `Idempotent-Replayed: true` | 用戶端逾時不代表請求失敗。回放原結果，用戶端可以安全重試，不會產生第二張訂單。冪等紀錄與訂單**在同一個交易提交**（`orders.py:85–86`），所以「訂單成立了但紀錄沒寫到」不會發生。若第一次是業務失敗（例如 409 座位已被買走），也回放同一個失敗。 |
+| **第一次已成功** | 原本的 **201 與完全相同的訂單內容**，加標頭 `Idempotent-Replayed: true` | 用戶端逾時不代表請求失敗。回放原結果，用戶端可以安全重試，不會產生第二張訂單。冪等紀錄與訂單**在同一個交易提交**（`orders.py:93–94`），所以「訂單成立了但紀錄沒寫到」不會發生。若第一次是業務失敗（例如 409 座位已被買走），也回放同一個失敗。 |
 | **第一次仍在處理中** | **409 `IDEMPOTENCY_IN_PROGRESS`** 加 `Retry-After: 1` | 不能平行再執行一次（會重複下單），也不能等待（佔住連線）。告訴用戶端稍後再試，屆時就會拿到第一種情況的結果。若原請求已當機（`kill -9`），紀錄的租約 `locked_until`（30 秒）過期後，重試會接手處理。接手時發出新的 owner token；原請求若其實只是很慢，它在提交前檢查 token 不符就回滾（`idempotency.py:145`），不會兩邊都成立。 |
 | **相同 key、內容不同** | **422 `IDEMPOTENCY_KEY_REUSED`** | 這幾乎一定是用戶端的 bug（重用了 key）。回放舊結果會讓用戶端誤以為新請求成功；執行新請求又違反「同 key 同結果」。所以明確拒絕。 |
 
@@ -258,7 +258,7 @@ RETURNING o.id
 
 ### 3.2 同一使用者同時以兩個不同的 key 配位，合計超過 4 張
 
-**是，限購檢查與寫入在同一個原子操作內。** 位置：`backend/app/orders/service.py:108–130`（檢查）與 `:185`（INSERT），兩者在同一個資料庫交易裡，並由交易層級的 advisory lock 序列化：
+**是，限購檢查與寫入在同一個原子操作內。** 位置：`backend/app/orders/service.py:111–133`（檢查）與 `:188`（INSERT），兩者在同一個資料庫交易裡，並由交易層級的 advisory lock 序列化：
 
 ```python
 await session.execute(
@@ -279,7 +279,7 @@ if held + n > limit: raise 409 PURCHASE_LIMIT_EXCEEDED
 
 ### 3.3 配位在資料庫內挑選，還是讀出後在應用程式記憶體挑選
 
-**在資料庫內**（`service.py:172`）：
+**在資料庫內**（`service.py:168–178`）：
 
 ```sql
 SELECT ... FROM seats
@@ -306,12 +306,12 @@ FOR UPDATE OF s SKIP LOCKED
 | 1 | `app/realtime/changes.py:36–56` | 業務交易內以**一個語句**寫入 `outbox`（一則訊息，含寫入時間 `changed_at_ms`）與 `seat_events`（每座位一列，永久歷史，以 `outbox_id` 連結）。**尚未編號**，不碰任何共用的資料列 |
 | 2 | 業務交易 `COMMIT` | 座位變更與它的訊息一起生效或一起消失（transactional outbox） |
 | 3 | `app/realtime/relay.py` | worker 每 50ms（`RELAY_INTERVAL_MS`）執行；`pg_try_advisory_xact_lock` 保證同一時間只有一個 relay |
-| 4 | `relay.py:42–84` `number_once` | **編號**：取已提交、未編號的訊息（`ORDER BY id`），依活動遞增 `events.last_seq`，把連續的 seq 寫進訊息與對應的 `seat_events`，**提交** |
+| 4 | `relay.py:42–94` `number_once` | **編號**：取已提交、未編號的訊息（`ORDER BY id`），依活動遞增 `events.last_seq`，把連續的 seq 寫進訊息與對應的 `seat_events`，**提交** |
 | 5 | `relay.py:97–` `publish_once` | 取已編號、未推送的訊息（`ORDER BY event_id, seq`） |
 | 6 | 同上 | 以 pipeline 依序 `PUBLISH hctm:event:{id}`；失敗則回滾，整批下輪重送 |
 | 7 | 同上 | Redis 接受後才 `UPDATE outbox SET published_at = now()` 並提交 |
-| 8 | `app/realtime/hub.py:161` | 每個 API 副本**只有一條** Redis 訂閱（`PSUBSCRIBE hctm:event:*`），由單一 task 依收到順序分派 |
-| 9 | `hub.py:71` `offer` | 放進該連線的有界佇列（不等待） |
+| 8 | `app/realtime/hub.py:201` | 每個 API 副本**只有一條** Redis 訂閱（`PSUBSCRIBE hctm:event:*`），由單一 task 依收到順序分派 |
+| 9 | `hub.py:75` `offer` | 放進該連線的有界佇列（不等待） |
 | 10 | `app/api/routers/realtime.py` `_send` | 每條連線一個 task 依佇列順序送出 WebSocket 文字框 |
 
 **順序由資料庫保證，不靠訊息系統**：
@@ -352,7 +352,7 @@ FOR UPDATE OF s SKIP LOCKED
 
 ### 4.3 慢速客戶端緩衝已滿時的行為與最壞情況
 
-**行為**：每條連線的送出佇列上限為 `WS_SEND_QUEUE_SIZE`（256 則）。hub 放入佇列時從不等待（`hub.py:71`）；佇列滿時（`hub.py:77`）**清空該連線的積壓，只放一則 `resync_required`**，連線不中斷。
+**行為**：每條連線的送出佇列上限為 `WS_SEND_QUEUE_SIZE`（256 則）。hub 放入佇列時從不等待（`hub.py:75`）；佇列滿時（`hub.py:81`）**清空該連線的積壓，只放一則 `resync_required`**，連線不中斷。
 
 | | 內容 |
 | --- | --- |
