@@ -42,13 +42,20 @@ function renderNav() {
     const active = location.hash.startsWith(href) ? "active" : null;
     return h("a", { href, class: active }, text);
   };
+  // Front office (buying) and back office (organising, monitoring) share one
+  // login, because a User both buys tickets and runs events; the menu and a
+  // strip on back-office pages keep the two apart.
   const items = [];
   if (r) items.push(link("#/events", "活動"));
   if (r === "user" || r === "admin") items.push(link("#/orders", "我的訂單"));
-  if (r === "user") items.push(link("#/manage", "我的活動"));
-  if (r === "admin") items.push(link("#/manage", "活動管理"), link("#/admin/monitor", "監控"),
+  const back = [];
+  if (r === "user") back.push(link("#/manage", "我的活動"));
+  if (r === "admin") back.push(link("#/manage", "活動管理"), link("#/admin/monitor", "監控"),
     link("#/admin/users", "使用者"), link("#/admin/orders", "訂單"), link("#/admin/logs", "日誌"));
+  if (back.length) items.push(h("span", { class: "nav-zone", "aria-hidden": "true" }, "後台"), ...back);
   clear(document.getElementById("nav"), items);
+  const path = location.hash.slice(1).split("?")[0];
+  document.body.classList.toggle("backoffice", /^\/(manage|admin)(\/|$)/.test(path));
   const who = document.getElementById("whoami");
   if (auth.user) {
     clear(who, h("span", { class: "muted" }, `${auth.user.email}（${roleName(r)}）`), " ",
