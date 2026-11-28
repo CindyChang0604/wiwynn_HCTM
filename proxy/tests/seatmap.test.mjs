@@ -35,6 +35,18 @@ test("hit testing finds the seat under the pointer and nothing in the gaps", () 
   assert.equal(hitTest(lay, 399, lay.zones[0].top + 1), null); // right of a short row
 });
 
+test("zones are centred under the stage, and the stage is not a seat", () => {
+  const seats = [...seatsFor(["A"], 2, 4), ...seatsFor(["B"], 2, 10)].map((s, i) => ({ ...s, id: i + 1 }));
+  const lay = layout(seats, ["A", "B"], 600);
+  const [a, b] = lay.zones;
+  const mid = (z) => z.left + (z.cols * lay.cell) / 2;
+  assert.ok(Math.abs(mid(a) - mid(b)) <= 1); // narrow and wide zones share a centre line
+  assert.ok(a.left > b.left);
+  assert.ok(a.top > lay.stage); // seats start below the stage
+  assert.equal(hitTest(lay, 300, lay.pad + 10), null); // a click on the stage picks nothing
+  assert.equal(hitTest(lay, a.left - 1, a.top + 1), null); // left of a centred zone
+});
+
 test("chart scales and live merging", () => {
   assert.equal(niceMax(0), 1);
   assert.equal(niceMax(37), 50);

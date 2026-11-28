@@ -95,7 +95,7 @@ export function render(root) {
   let backoff = 500;
   function connect() {
     ws = new WebSocket(wsUrl(`/ws/admin/monitor?token=${encodeURIComponent(auth.token)}`));
-    ws.onopen = () => { state.textContent = "● 即時"; state.className = "conn live"; backoff = 500; };
+    ws.onopen = () => { state.textContent = "即時"; state.className = "conn live"; backoff = 500; };
     ws.onmessage = (ev) => {
       const msg = JSON.parse(ev.data);
       if (msg.type === "metrics") onMetrics(msg);
@@ -134,8 +134,8 @@ export function render(root) {
       h("aside", {},
         h("section", { class: "card" }, h("h2", {}, "告警"), alertList),
         h("section", { class: "card" }, h("h2", {}, "程序"),
-          h("table", { class: "table compact" }, h("thead", {}, h("tr", {},
-            ["程序", "類型", "狀態", "時鐘偏差"].map((t) => h("th", {}, t)))), instances)))));
+          h("div", { class: "table-wrap" }, h("table", { class: "table compact" }, h("thead", {}, h("tr", {},
+            ["程序", "類型", "狀態", "時鐘偏差"].map((t) => h("th", {}, t)))), instances))))));
   drawAlerts();
   connect();
   return () => { stopped = true; ws?.close(1000); window.removeEventListener("resize", onResize); };

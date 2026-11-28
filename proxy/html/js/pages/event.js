@@ -1,10 +1,10 @@
 // Event page: live seat map (WebSocket, seq-ordered, self-healing) and buying.
 
-import { api, auth, download, get, newIdempotencyKey, qs, wsUrl } from "../api.js";
-import { canBuy } from "../app.js";
-import { COLORS, SeatCanvas } from "../seatmap.js";
+import { api, auth, download, get, newIdempotencyKey, qs, serverNow, wsUrl } from "../api.js";
+import { canBuy, isAdmin, route } from "../app.js";
+import { SeatCanvas } from "../seatmap.js";
 import { SeatStream } from "../stream.js";
-import { badge, clear, errorBox, errorMessage, field, fmtMoney, fmtTime, h, statusText,
+import { badge, clear, errorBox, errorMessage, field, flipClock, fmtMoney, fmtWhen, h, statusText,
   toast } from "../ui.js";
 import { saleState } from "./events.js";
 
@@ -44,28 +44,31 @@ export async function render(root, { id }) {
 
   // --- page skeleton
   const conn = h("span", { class: "conn" }, "連線中…");
-  const seqText = h("span", { class: "muted" });
-  const counts = h("div", { class: "counts" });
+  const seqText = h("span", { class: "muted small", hidden: !isAdmin() }); // stream position: for operators
+  const counts = h("p", { class: "counts", style: { margin: 0 } });
+  const notice = h("div", { class: "notice-slot", role: "status" });
   const canvas = h("canvas", { class: "seatmap", role: "img", "aria-label": "座位圖" });
   const wrap = h("div", { class: "seatmap-wrap" }, canvas);
   const tip = h("div", { class: "seat-tip", hidden: true });
   const importBox = h("div");
-  const buyBox = h("div", { class: "card buy" });
+  const buyBox = h("aside", { class: "buy", "aria-label": "購票" });
+  const bar = h("div", { class: "mobile-bar", hidden: true });
 
   clear(root,
-    h("p", {}, h("a", { href: "#/events" }, "← 活動列表")),
-    h("div", { class: "row between wrap" },
-      h("h1", {}, event.title, " ", badge(saleLabel, saleKind)),
-      mayReport ? reportButton(eventId) : null),
-    h("p", { class: "muted" }, `${event.venue}・${event.category}・開賣 ${fmtTime(event.sale_start_at)}`
-      + ` ～ ${fmtTime(event.sale_end_at)}`),
-    event.description ? h("p", {}, event.description) : null,
+    h("div", { class: "event-head" },
+      h("div", {},
+        h("a", { class: "back", href: "#/events" }, "回活動列表"),
+        h("h1", {}, event.title, badge(saleLabel, saleKind)),
+        h("p", { class: "muted" }, `${event.venue}・${event.category}・販售 ${fmtWhen(event.sale_start_at)}`
+          + ` 到 ${fmtWhen(event.sale_end_at)}`),
+        event.description ? h("p", { style: { marginTop: ".5rem", maxWidth: "70ch" } }, event.description) : null),
+      h("div", { class: "row wrap" }, conn, seqText, mayReport ? reportButton(eventId) : null)),
     h("div", { class: "layout-2" },
-      h("section", { class: "card" },
-        h("div", { class: "row between wrap" }, h("h2", {}, "座位圖"),
-          h("div", { class: "row" }, conn, seqText)),
-        legend(), counts, wrap, tip, importBox),
-      buyBox));
+      h("section", { class: "seatmap-panel", "aria-label": "座位圖" },
+        h("div", { class: "row between wrap" }, legend(), counts),
+        notice, wrap, tip, importBox),
+      buyBox),
+    bar);
 
   // --- canvas
   const map = new SeatCanvas(canvas, {
@@ -76,7 +79,7 @@ export async function render(root, { id }) {
       return st;
     },
     zoneLabel: (code) => `${code}${zoneName.get(code) ? " " + zoneName.get(code) : ""}`
-      + `（${fmtMoney(zonePrice.get(code) ?? 0)}）`,
+      + `・${fmtMoney(zonePrice.get(code) ?? 0)}`,
   });
   const onResize = () => map.resize();
   window.addEventListener("resize", onResize);
@@ -96,8 +99,8 @@ export async function render(root, { id }) {
     const sid = map.seatAt(ev);
     if (!sid || !buying) return;
     if (selected.has(sid)) selected.delete(sid);
-    else if (view.status.get(sid) !== "available") return toast("這個座位不可選", "warn");
-    else if (selected.size >= MAX_TICKETS) return toast(`一筆訂單最多 ${MAX_TICKETS} 張`, "warn");
+    else if (view.status.get(sid) !== "available") return say("這個座位已被保留或售出，請選其他空位。");
+    else if (selected.size >= MAX_TICKETS) return say(`一筆訂單最多 ${MAX_TICKETS} 張，先移除一張再選。`);
     else selected.add(sid);
     map.update([sid]);
     renderBuy();
@@ -106,7 +109,8 @@ export async function render(root, { id }) {
   function renderCounts() {
     const c = { available: 0, held: 0, sold: 0 };
     for (const st of view.status.values()) c[st] = (c[st] || 0) + 1;
-    clear(counts, `可選 ${c.available}・保留中 ${c.held}・已售出 ${c.sold}`);
+    clear(counts, `可選 ${c.available.toLocaleString()}・保留中 ${c.held.toLocaleString()}・`
+      + `已售出 ${c.sold.toLocaleString()}`);
   }
 
   // --- live stream
@@ -118,22 +122,26 @@ export async function render(root, { id }) {
       view = v;
       if (snapshot) {
         for (const s of snapshot.seats) seatInfo.set(s.id, s);
-        map.setSeats(snapshot.seats, event.zones.map((z) => z.zone_code));
+        // The API lists zones by code; draw the dearest nearest the stage, as venues are sold.
+        map.setSeats(snapshot.seats, [...event.zones]
+          .sort((a, b) => b.price - a.price || a.zone_code.localeCompare(b.zone_code))
+          .map((z) => z.zone_code));
       } else {
         const lost = ids.filter((sid) => selected.has(sid) && status !== "available");
         for (const sid of lost) selected.delete(sid);
-        if (lost.length) {
-          toast(`你選的 ${lost.map(label).join("、")} 剛被別人買走了`, "warn");
-          renderBuy();
-        }
         if (status !== "held") for (const sid of ids) mine.delete(sid);
+        if (lost.length) {
+          say(`${lost.map(seatName).join("、")} 剛被別人買走了，已從你的選擇移除。`);
+          renderBuy();
+          map.flash(lost);
+        }
         map.update(ids);
       }
       seqText.textContent = `seq ${v.seq}`;
       renderCounts();
     },
     onState: (state, code) => {
-      const text = { connecting: "連線中…", live: "● 即時", reconnecting: "重新連線中…",
+      const text = { connecting: "連線中…", live: "座位狀態即時更新中", reconnecting: "重新連線中…",
         closed: code === 4401 ? "登入已失效" : code === 4404 ? "看不到這個活動" : "已中斷" }[state];
       conn.textContent = text;
       conn.className = `conn ${state}`;
@@ -152,9 +160,15 @@ export async function render(root, { id }) {
     stream.start().catch((e) => clear(importBox, errorBox(e)));
   }
 
-  function label(sid) {
+  // One line above the map for what just happened to this viewer's seats.
+  function say(text) {
+    clear(notice, h("div", { class: "notice" }, h("span", {}, text),
+      h("button", { type: "button", onclick: () => clear(notice) }, "知道了")));
+  }
+
+  function seatName(sid) {
     const s = seatInfo.get(sid);
-    return s ? `${s.zone_code} ${s.row_label}-${s.seat_number}` : `#${sid}`;
+    return s ? `${s.zone_code} 區 ${s.row_label} 排 ${s.seat_number} 號` : `#${sid}`;
   }
 
   function showImport(msg) {
@@ -170,20 +184,41 @@ export async function render(root, { id }) {
   let mode = event.seat_count > MAX_MAP_SEATS ? "zone" : "seats";
   let attempt = null; // {key, body}: reused when the same attempt is retried
 
+  let saleTimer = 0;
+
   function renderBuy() {
+    bar.hidden = true;
     if (!canBuy()) {
       clear(buyBox, h("h2", {}, "購票"), h("p", { class: "muted" }, "檢視者帳號只能瀏覽，不能購票。"));
       return;
     }
-    if (saleKind !== "onsale") {
-      clear(buyBox, h("h2", {}, "購票"), h("p", { class: "muted" }, `目前${saleLabel}。`));
+    if (saleKind === "soon") {
+      // Count down to the sale here; at zero the page reloads into buying mode.
+      const clock = flipClock({ small: true, label: `${fmtWhen(event.sale_start_at)} 開賣` });
+      const tick = () => {
+        const left = (Date.parse(event.sale_start_at) - serverNow()) / 1000;
+        clock.set(left);
+        if (left <= 0) { clearInterval(saleTimer); route(); }
+      };
+      tick();
+      clearInterval(saleTimer);
+      saleTimer = setInterval(tick, 1000);
+      clear(buyBox, h("h2", {}, "距離開賣"), clock.el,
+        h("p", { class: "muted small" }, "開賣時這頁會自動切換成購票模式，不用重新整理。"));
       return;
     }
-    const tabs = h("div", { class: "tabs" },
-      h("button", { class: mode === "seats" ? "active" : null, disabled: tooBig,
-        onclick: () => { mode = "seats"; attempt = null; renderBuy(); } }, "自選座位"),
-      h("button", { class: mode === "zone" ? "active" : null,
-        onclick: () => { mode = "zone"; attempt = null; renderBuy(); } }, "依區域配位"));
+    if (saleKind !== "onsale") {
+      clear(buyBox, h("h2", {}, "購票"), h("p", { class: "muted" },
+        saleKind === "draft" ? "這個活動還是草稿，尚未開放購票。" : "這個活動已截止售票。"));
+      return;
+    }
+    const steps = h("ol", { class: "steps", "aria-label": "購票步驟" },
+      h("li", { class: "now", "aria-current": "step" }, "1 選位"), h("li", {}, "2 保留 10 分鐘"), h("li", {}, "3 付款"));
+    const tab = (key, text, disabled) => h("button", { type: "button", role: "tab",
+      class: mode === key ? "active" : null, "aria-selected": String(mode === key), disabled,
+      onclick: () => { mode = key; attempt = null; renderBuy(); } }, text);
+    const tabs = h("div", { class: "tabs", role: "tablist", "aria-label": "購票方式" },
+      tab("seats", "自選座位", tooBig), tab("zone", "依區域配位"));
     const msg = h("div");
     let body, subtotal;
     let content;
@@ -192,10 +227,13 @@ export async function render(root, { id }) {
       subtotal = ids.reduce((s, sid) => s + (zonePrice.get(seatInfo.get(sid).zone_code) ?? 0), 0);
       body = { seat_ids: ids };
       content = [
-        h("p", { class: "muted" }, `在座位圖上點選可選座位，最多 ${MAX_TICKETS} 張。`),
-        ids.length ? h("ul", { class: "picked" }, ids.map((sid) => h("li", {}, label(sid), " ",
-          h("button", { class: "link", onclick: () => { selected.delete(sid); map.update([sid]);
-            renderBuy(); } }, "移除")))) : h("p", { class: "muted" }, "尚未選擇座位"),
+        h("p", { class: "strong" }, "已選 ", h("span", { class: "figure", style: { fontSize: "1.4rem" } },
+          String(ids.length)), ` / ${MAX_TICKETS} 張`),
+        ids.length ? h("ul", { class: "picked" }, ids.map((sid) => h("li", {}, h("span", {}, seatName(sid)),
+          h("span", {}, fmtMoney(zonePrice.get(seatInfo.get(sid)?.zone_code) ?? 0),
+            h("button", { type: "button", class: "link", "aria-label": `移除 ${seatName(sid)}`,
+              onclick: () => { selected.delete(sid); map.update([sid]); renderBuy(); } }, "移除")))))
+          : h("p", { class: "empty-pick" }, `在座位圖上點空位來選，最多 ${MAX_TICKETS} 張。`),
       ];
     } else {
       const zone = h("select", {}, event.zones.map((z) => h("option", { value: z.zone_code },
@@ -209,14 +247,22 @@ export async function render(root, { id }) {
       zone.addEventListener("change", () => { attempt = null; update(); });
       qty.addEventListener("change", () => { attempt = null; update(); });
       content = [field("區域", zone), field("張數", qty),
-        h("p", { class: "muted" }, "由系統在資料庫內挑選該區第一批空位。")];
+        h("p", { class: "muted small" }, "系統會在你選的區域裡挑出最前面的空位。")];
       subtotal = (zonePrice.get(event.zones[0]?.zone_code) ?? 0);
       body = { zone_code: event.zones[0]?.zone_code, quantity: 1 };
     }
     const totalsBox = h("div", {}, totals(subtotal));
-    const submit = h("button", { class: "primary", disabled: mode === "seats" && !selected.size,
+    if (mode === "seats" && selected.size) {
+      const smooth = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      clear(bar, h("p", {}, `已選 ${selected.size} / ${MAX_TICKETS} 張`,
+        h("span", { class: "figure" }, fmtMoney(subtotal + feeOf(subtotal)))),
+      h("button", { type: "button", class: "primary",
+        onclick: () => buyBox.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" }) }, "確認並下單"));
+      bar.hidden = false;
+    }
+    const submit = h("button", { class: "primary big", disabled: mode === "seats" && !selected.size,
       onclick: () => order(body, submit, msg) }, attempt ? "重試下單（同一筆）" : "下單並保留座位");
-    clear(buyBox, h("h2", {}, "購票"), tabs, content, totalsBox, msg, submit,
+    clear(buyBox, h("h2", { class: "sr-only" }, "購票"), steps, tabs, content, totalsBox, msg, submit,
       h("p", { class: "muted small" }, "每人每場最多 4 張。下單後座位保留 10 分鐘，請在時限內付款。"));
   }
 
@@ -225,7 +271,7 @@ export async function render(root, { id }) {
     return h("dl", { class: "totals" },
       h("dt", {}, "票價小計"), h("dd", {}, fmtMoney(subtotal)),
       h("dt", {}, "服務費（5%）"), h("dd", {}, fmtMoney(fee)),
-      h("dt", {}, "總額"), h("dd", { class: "strong" }, fmtMoney(subtotal + fee)));
+      h("dt", {}, "總額"), h("dd", {}, fmtMoney(subtotal + fee)));
   }
 
   async function order(body, button, msg) {
@@ -259,13 +305,12 @@ export async function render(root, { id }) {
   }
 
   renderBuy();
-  return () => { stream.stop(); window.removeEventListener("resize", onResize); };
+  return () => { stream.stop(); clearInterval(saleTimer); window.removeEventListener("resize", onResize); };
 }
 
 function legend() {
-  const item = (key, text) => h("span", { class: "legend-item" },
-    h("i", { style: { background: COLORS[key] } }), text);
-  return h("div", { class: "legend" }, item("available", "可選"), item("selected", "已選"),
+  const item = (key, text) => h("li", {}, h("span", { class: `swatch ${key}`, "aria-hidden": "true" }), text);
+  return h("ul", { class: "legend", "aria-label": "座位圖例" }, item("available", "可選"), item("selected", "已選"),
     item("mine", "我的保留"), item("held", "他人保留"), item("sold", "已售出"));
 }
 

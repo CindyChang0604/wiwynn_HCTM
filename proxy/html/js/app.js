@@ -3,6 +3,7 @@
 
 import { auth, onUnauthorized, post } from "./api.js";
 import { clear, h, toast } from "./ui.js";
+import { start as startDropdowns } from "./dropdown.js";
 
 const routes = [
   ["/login", () => import("./pages/auth.js"), "login"],
@@ -95,6 +96,7 @@ onUnauthorized(() => {
   location.hash = "#/login";
 });
 
+startDropdowns();
 window.addEventListener("hashchange", route);
 window.addEventListener("DOMContentLoaded", route);
 export { route, renderNav };

@@ -39,11 +39,11 @@ async function list(root) {
   }
 
   clear(root,
-    h("div", { class: "row between" }, h("h1", {}, mineOnly ? "我的活動" : "活動管理（全部）"),
+    h("div", { class: "row between wrap" }, h("h1", {}, mineOnly ? "我的活動" : "活動管理（全部）"),
       h("a", { class: "button primary", href: "#/manage/new" }, "＋ 建立活動")),
     msg,
-    h("table", { class: "table" }, h("thead", {}, h("tr", {},
-      ["活動", "狀態", "座位數", "開賣時間", ""].map((t) => h("th", {}, t)))), table),
+    h("div", { class: "table-wrap" }, h("table", { class: "table" }, h("thead", {}, h("tr", {},
+      ["活動", "狀態", "座位數", "開賣時間", ""].map((t) => h("th", {}, t)))), table)),
     h("div", { class: "center" }, more));
   await load(true);
 }
@@ -117,12 +117,12 @@ async function form(root, eventId) {
     h("div", { class: "layout-2" },
       h("form", { class: "card", onsubmit: save },
         field("標題", title), field("類別", category), field("場地", venue), field("說明", description),
-        h("div", { class: "row" }, field(`開賣時間（${tz}）`, start), field(`截止時間（${tz}）`, end)),
+        h("div", { class: "row fields" }, field(`開賣時間（${tz}）`, start), field(`截止時間（${tz}）`, end)),
         h("h3", {}, "區域與票價"),
         draft ? null : h("p", { class: "muted small" }, "活動發布後，區域與票價不能再修改（DESIGN.md A5）。"),
-        h("table", { class: "table compact" },
+        h("div", { class: "table-wrap" }, h("table", { class: "table compact zones" },
           h("thead", {}, h("tr", {}, h("th", {}, "代碼"), h("th", {}, "名稱"), h("th", {}, "票價（元）"))),
-          zonesBody),
+          zonesBody)),
         draft ? h("button", { type: "button", class: "small", onclick: () => addZone() }, "＋ 新增區域") : null,
         msg,
         h("button", { type: "submit", class: "primary" }, event ? "儲存變更" : "建立草稿")),
@@ -217,10 +217,10 @@ function errorsView(jobId) {
   const box = h("div", {}, h("p", { class: "muted" }, "載入錯誤報告…"));
   get(`/api/v1/seat-imports/${jobId}/errors${qs({ limit: 50 })}`).then((page) => {
     clear(box,
-      h("table", { class: "table compact" },
+      h("div", { class: "table-wrap" }, h("table", { class: "table compact" },
         h("thead", {}, h("tr", {}, h("th", {}, "列號"), h("th", {}, "原因"), h("th", {}, "原始內容"))),
         h("tbody", {}, page.items.map((e) => h("tr", {},
-          h("td", { class: "num" }, e.row_number), h("td", {}, e.reason), h("td", { class: "mono" }, e.raw ?? ""))))),
+          h("td", { class: "num" }, e.row_number), h("td", {}, e.reason), h("td", { class: "mono" }, e.raw ?? "")))))),
       page.has_more ? h("p", { class: "muted small" }, "只顯示前 50 筆。") : null,
       h("button", { class: "small", onclick: () => download(`/api/v1/seat-imports/${jobId}/errors.csv`,
         `import-${jobId}-errors.csv`).catch((e) => toast(errorMessage(e), "error")) }, "下載完整錯誤報告（CSV）"));

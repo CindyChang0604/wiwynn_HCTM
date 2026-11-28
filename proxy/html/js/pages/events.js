@@ -1,5 +1,9 @@
+// Event list as a departure board: the next sale counts down in the band on
+// top, and each row hangs its sale time in large figures.
+
 import { get, qs, serverNow } from "../api.js";
-import { badge, clear, errorBox, fmtMoney, fmtTime, h, statusText } from "../ui.js";
+import { badge, clear, errorBox, field, flipClock, fmtClock, fmtDate, fmtDuration, fmtMoney, fmtNum,
+  fmtWhen, h } from "../ui.js";
 
 export function saleState(e, now = serverNow()) {
   const start = Date.parse(e.sale_start_at), end = Date.parse(e.sale_end_at);
@@ -9,30 +13,40 @@ export function saleState(e, now = serverNow()) {
   return ["onsale", "開賣中"];
 }
 
+const DAY = 86_400_000;
+
 export async function render(root) {
-  const q = h("input", { type: "search", placeholder: "搜尋標題或說明" });
-  const category = h("input", { type: "text", placeholder: "類別，例如 concert", size: 14 });
+  const q = h("input", { type: "search", placeholder: "標題或說明" });
+  const category = h("input", { type: "text", placeholder: "例如 concert" });
   const sort = h("select", {},
-    h("option", { value: "sale_start_at" }, "開賣時間（早→晚）"),
-    h("option", { value: "-sale_start_at" }, "開賣時間（晚→早）"),
+    h("option", { value: "sale_start_at" }, "開賣時間（早到晚）"),
+    h("option", { value: "-sale_start_at" }, "開賣時間（晚到早）"),
     h("option", { value: "-created_at" }, "最新建立"),
     h("option", { value: "title" }, "標題"));
-  const list = h("div", { class: "grid" });
-  const more = h("button", { onclick: () => load(false) }, "載入更多");
+  const rows = h("tbody");
+  const more = h("button", { type: "button", onclick: () => load(false) }, "載入更多活動");
   const msg = h("div");
+  const band = h("section", { class: "band", hidden: true, "aria-label": "下一場開賣" });
   let cursor = null;
+  let ticking = []; // rows whose status counts down: [{event, cell}]
+  let next = null; // the event in the band
+  let clock = null;
 
   async function load(reset) {
-    if (reset) { cursor = null; clear(list); }
+    if (reset) { cursor = null; clear(rows); ticking = []; }
     more.disabled = true;
     clear(msg);
     try {
       const page = await get(`/api/v1/events${qs({ q: q.value, category: category.value,
         sort: sort.value, limit: 12, cursor })}`);
-      for (const e of page.items) list.append(card(e));
-      if (!list.children.length) list.append(h("p", { class: "muted" }, "沒有符合的活動"));
+      for (const e of page.items) rows.append(row(e));
+      if (!rows.children.length) {
+        rows.append(h("tr", {}, h("td", { colspan: 5, class: "muted" },
+          "沒有符合的活動。換個關鍵字，或清空類別再篩選一次。")));
+      }
       cursor = page.next_cursor;
       more.hidden = !page.has_more;
+      tick();
     } catch (e) {
       clear(msg, errorBox(e));
     } finally {
@@ -40,22 +54,77 @@ export async function render(root) {
     }
   }
 
+  // The band shows the soonest sale that has not started, whatever the filters say.
+  async function loadNext() {
+    try {
+      const page = await get(`/api/v1/events${qs({ status: "published", sort: "sale_start_at",
+        sale_from: new Date(serverNow()).toISOString(), limit: 1 })}`);
+      next = page.items[0] || null;
+    } catch { next = null; }
+    band.hidden = !next;
+    if (!next) return;
+    clock = flipClock({ label: `${fmtWhen(next.sale_start_at)} 開賣，倒數` });
+    clock.el.classList.add("medium");
+    clear(band, h("div", { class: "band-inner" },
+      h("div", { class: "band-text" },
+        h("p", { style: { fontWeight: 500 } }, "下一場開賣"),
+        h("h2", { class: "band-title" }, next.title),
+        h("p", {}, `${next.venue}・${next.seat_count.toLocaleString()} 席`
+          + (next.zones.length ? `・${fmtMoney(minPrice(next))} 起` : "")),
+        h("p", { style: { marginTop: ".75rem" } },
+          h("a", { class: "button dark", href: `#/events/${next.id}` }, "看座位與票價"))),
+      clock.el));
+    tick();
+  }
+
+  function row(e) {
+    const [kind, label] = saleState(e);
+    const status = h("td", { class: "state" });
+    const tr = h("tr", { class: kind === "ended" ? "ended" : null },
+      h("td", { class: "when" }, h("b", {}, fmtClock(e.sale_start_at)), h("span", {}, fmtDate(e.sale_start_at))),
+      h("td", { class: "ev" },
+        h("a", { class: "title", href: `#/events/${e.id}` }, e.title),
+        h("div", { class: "small muted" }, `${e.category}・${fmtNum(e.seat_count)} 席`)),
+      h("td", { class: "venue" }, e.venue),
+      h("td", { class: "price" }, e.zones.length ? `${fmtMoney(minPrice(e))} 起` : "—"),
+      status);
+    if (kind === "soon") ticking.push({ event: e, cell: status });
+    else clear(status, badge(label, kind));
+    return tr;
+  }
+
+  // One timer drives the band and every row that is about to open.
+  function tick() {
+    const now = serverNow();
+    for (const t of ticking) {
+      const left = Date.parse(t.event.sale_start_at) - now;
+      if (left <= 0) { clear(t.cell, badge("開賣中", "onsale")); continue; }
+      clear(t.cell, badge(left < DAY ? `${fmtDuration(left / 1000)} 後開賣` : `${fmtDate(t.event.sale_start_at)} 開賣`,
+        "soon"));
+    }
+    ticking = ticking.filter((t) => Date.parse(t.event.sale_start_at) > now);
+    if (next && clock) {
+      const left = (Date.parse(next.sale_start_at) - now) / 1000;
+      clock.set(left);
+      if (left <= 0) { next = null; loadNext(); }
+    }
+  }
+  const timer = setInterval(tick, 1000);
+
   const filters = h("form", { class: "filters", onsubmit: (ev) => { ev.preventDefault(); load(true); } },
-    q, category, sort, h("button", { type: "submit" }, "篩選"));
+    field("搜尋活動", q), field("類別", category), field("排序", sort),
+    h("button", { type: "submit" }, "篩選"));
+  filters.children[0].classList.add("wide");
   sort.addEventListener("change", () => load(true));
-  clear(root, h("h1", {}, "活動"), filters, msg, list, h("div", { class: "center" }, more));
-  await load(true);
+  clear(root, band,
+    h("h1", { class: "sr-only" }, "活動"),
+    filters, msg,
+    h("div", { class: "table-wrap" }, h("table", { class: "board" },
+      h("thead", {}, h("tr", {}, ["開賣", "活動", "場館", "票價", "狀態"].map((t) => h("th", { scope: "col" }, t)))),
+      rows)),
+    h("div", { class: "center" }, more));
+  await Promise.all([loadNext(), load(true)]);
+  return () => clearInterval(timer);
 }
 
-function card(e) {
-  const [kind, label] = saleState(e);
-  const minPrice = e.zones.length ? Math.min(...e.zones.map((z) => z.price)) : null;
-  return h("a", { class: "card event-card", href: `#/events/${e.id}` },
-    h("div", { class: "row between" }, h("strong", {}, e.title), badge(label, kind)),
-    h("div", { class: "muted" }, `${e.venue}・${e.category}`),
-    h("div", {}, `開賣 ${fmtTime(e.sale_start_at)}`),
-    h("div", { class: "muted" }, `截止 ${fmtTime(e.sale_end_at)}`),
-    h("div", { class: "row between" },
-      h("span", {}, minPrice === null ? "" : `${fmtMoney(minPrice)} 起`),
-      h("span", { class: "muted" }, `${e.seat_count} 席${e.status === "draft" ? `・${statusText("draft")}` : ""}`)));
-}
+const minPrice = (e) => Math.min(...e.zones.map((z) => z.price));

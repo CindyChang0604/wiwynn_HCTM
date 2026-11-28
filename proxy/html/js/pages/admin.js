@@ -36,7 +36,7 @@ async function users(root) {
 
   function row(u) {
     const self = u.id === auth.user?.id;
-    const sel = h("select", { "aria-label": `${u.email} 的角色` },
+    const sel = h("select", { class: "small", "aria-label": `${u.email} 的角色` },
       ["admin", "user", "viewer"].map((r) => h("option", { value: r, selected: r === u.role }, roleName(r))));
     const tr = h("tr", {},
       h("td", {}, u.email, self ? h("span", { class: "muted" }, "（你）") : null),
@@ -70,8 +70,8 @@ async function users(root) {
   const filters = h("form", { class: "filters", onsubmit: (ev) => { ev.preventDefault(); load(true); } },
     q, role, active, h("button", { type: "submit" }, "篩選"));
   clear(root, h("h1", {}, "使用者管理"), filters, msg,
-    h("table", { class: "table" }, h("thead", {}, h("tr", {},
-      ["Email", "名稱", "角色", "狀態", "建立時間", ""].map((t) => h("th", {}, t)))), table),
+    h("div", { class: "table-wrap" }, h("table", { class: "table" }, h("thead", {}, h("tr", {},
+      ["Email", "名稱", "角色", "狀態", "建立時間", ""].map((t) => h("th", {}, t)))), table)),
     h("div", { class: "center" }, more),
     h("p", { class: "muted small" }, "系統至少保留一位啟用中的管理者；修改角色或停用後，該使用者的 token 立即失效。"));
   await load(true);
@@ -116,7 +116,7 @@ async function logs(root) {
   }
 
   function table(lines) {
-    return h("table", { class: "table compact" },
+    return h("div", { class: "table-wrap" }, h("table", { class: "table compact" },
       h("thead", {}, h("tr", {}, ["時間", "服務", "等級", "request_id", "內容"].map((t) => h("th", {}, t)))),
       h("tbody", {}, lines.map((l) => h("tr", {},
         h("td", { class: "mono small" }, fmtTime(l.ts)),
@@ -124,7 +124,7 @@ async function logs(root) {
         h("td", {}, l.level),
         h("td", { class: "mono small" }, l.request_id ? h("a", { href: "#", onclick: (ev) => {
           ev.preventDefault(); rid.value = l.request_id; search(); } }, l.request_id) : "—"),
-        h("td", {}, l.method ? `${l.method} ${l.path} → ${l.status}` : l.message)))));
+        h("td", {}, l.method ? `${l.method} ${l.path} → ${l.status}` : l.message))))));
   }
 
   clear(root, h("h1", {}, "日誌查詢"),

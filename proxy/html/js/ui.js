@@ -90,3 +90,107 @@ export function isoToLocalInput(iso) {
   const pad = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+// "12/20（六）" and "19:30": the board shows a sale time as a big clock over a small date.
+const WEEKDAY = "日一二三四五六";
+const pad2 = (n) => String(n).padStart(2, "0");
+export function fmtDate(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}（${WEEKDAY[d.getDay()]}）`;
+}
+export function fmtClock(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+export const fmtWhen = (iso) => `${fmtDate(iso)} ${fmtClock(iso)}`;
+
+/** "02:14:33" for a number of seconds (hours grow past 24 rather than wrap). */
+export function fmtDuration(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  return `${pad2(Math.floor(s / 3600))}:${pad2(Math.floor((s % 3600) / 60))}:${pad2(s % 60)}`;
+}
+
+/**
+ * Split-flap countdown. set(seconds) repaints it; over a day it shows
+ * days / hours / minutes / seconds, otherwise hours / minutes / seconds (or only
+ * minutes / seconds with { hours: false }).
+ */
+export function flipClock({ hours = true, small = false, label = null } = {}) {
+  const digits = h("div", { class: "flip-digits", "aria-hidden": "true" });
+  const el = h("div", { class: small ? "flip small" : "flip", role: "timer" },
+    label ? h("p", { style: { margin: 0, fontWeight: 500 } }, label) : null, digits);
+  let shape = "";
+  let tiles = [];
+  function build(names) {
+    tiles = [];
+    clear(digits);
+    names.forEach((name, i) => {
+      if (i) digits.append(h("span", { class: "flip-sep" }, ":"));
+      const t = flipTile();
+      tiles.push(t);
+      digits.append(h("span", { class: "flip-unit" }, t.el, name));
+    });
+  }
+  function set(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    let names, values;
+    if (!hours) {
+      names = ["分", "秒"];
+      values = [Math.floor(s / 60), s % 60];
+    } else if (s >= 86400) {
+      names = ["天", "時", "分", "秒"];
+      values = [Math.floor(s / 86400), Math.floor((s % 86400) / 3600), Math.floor((s % 3600) / 60), s % 60];
+    } else {
+      names = ["時", "分", "秒"];
+      values = [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60];
+    }
+    const fresh = names.join() !== shape;
+    if (fresh) { shape = names.join(); build(names); }
+    values.forEach((v, i) => tiles[i].show(pad2(v), !fresh));
+    el.setAttribute("aria-label", values.map((v, i) => `${v} ${names[i]}`).join(" "));
+  }
+  return { el, set };
+}
+
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+/**
+ * One split-flap tile. show(text, animate) folds the top half down to reveal
+ * the new value: the static top shows the new value at once, the upper flap
+ * (old value) falls to 90°, then the lower flap (new value) falls onto the
+ * static bottom, which takes the new value when the fold ends.
+ */
+function flipTile() {
+  const half = (cls) => { const inner = h("span", {}); return [h("span", { class: `ft-half ${cls}` }, inner), inner]; };
+  const size = h("span", { class: "ft-size" }, "00");
+  const [top, topT] = half("ft-top");
+  const [bot, botT] = half("ft-bot");
+  const [flapTop, flapTopT] = half("ft-flap ft-flap-top");
+  const [flapBot, flapBotT] = half("ft-flap ft-flap-bot");
+  const el = h("span", { class: "flip-tile" }, size, top, bot, flapTop, flapBot);
+  let value = "";
+  flapBot.addEventListener("animationend", () => {
+    botT.textContent = value;
+    el.classList.remove("flipping");
+  });
+  function show(text, animate) {
+    if (text === value) return;
+    const old = value;
+    value = text;
+    size.textContent = text;
+    topT.textContent = text;
+    if (!animate || !old || reducedMotion.matches) {
+      botT.textContent = flapTopT.textContent = flapBotT.textContent = text;
+      el.classList.remove("flipping");
+      return;
+    }
+    botT.textContent = flapTopT.textContent = old;
+    flapBotT.textContent = text;
+    el.classList.remove("flipping");
+    void el.offsetWidth; // restart the animation
+    el.classList.add("flipping");
+  }
+  return { el, show };
+}
