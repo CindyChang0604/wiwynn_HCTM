@@ -37,7 +37,7 @@ export async function render(root) {
     more.disabled = true;
     clear(msg);
     try {
-      const page = await get(`/api/v1/events${qs({ q: q.value, category: category.value,
+      const page = await get(`/api/v1/events${qs({ status: "published", q: q.value, category: category.value,
         sort: sort.value, limit: 12, cursor })}`);
       for (const e of page.items) rows.append(row(e));
       if (!rows.children.length) {
