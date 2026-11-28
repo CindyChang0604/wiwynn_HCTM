@@ -13,7 +13,7 @@ from app.auth.service import Principal
 from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.errors import AppError
-from app.reports.sales import build_sales_report
+from app.reports.sales import authorize_sales_report, build_sales_report
 
 router = APIRouter(prefix="/events", tags=["reports"])
 
@@ -48,6 +48,7 @@ async def sales_report(
     """Admins and Viewers may export any event; Users only the events they
     created. Only paid orders count. Large exports stream from a temporary
     file, so memory does not grow with the number of orders."""
+    await authorize_sales_report(session, principal, event_id)
     if _exports.locked():
         raise AppError(
             429, "EXPORT_BUSY", "Another export is running",

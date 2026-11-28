@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 INSTANCE = os.getenv("INSTANCE_ID", socket.gethostname())
 SECRET = os.getenv("PAYMENT_CALLBACK_SECRET", "change-me-too").encode()
@@ -130,15 +130,18 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Mock Payment Provider", version="0.3.0", lifespan=lifespan)
 payments: dict[str, dict] = {}  # in memory: this is a mock
+payment_created_at: dict[str, float] = {}
+MAX_PAYMENTS = 20_000
+PAYMENT_RETENTION_SECONDS = 3600
 _tasks: set[asyncio.Task] = set()
 
 
 class PaymentIn(BaseModel):
-    payment_id: str
-    order_id: int
-    amount: int
-    callback_url: str
-    outcome: str | None = None  # "success" | "failure" | None (random)
+    payment_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    order_id: int = Field(ge=1)
+    amount: int = Field(ge=0, le=1_000_000_000)
+    callback_url: str = Field(min_length=1, max_length=2048)
+    outcome: str | None = Field(None, pattern=r"^(success|failure)$")
 
 
 def sign(body: bytes) -> str:
@@ -147,7 +150,9 @@ def sign(body: bytes) -> str:
 
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):
-    rid = request.headers.get("x-request-id") or uuid.uuid4().hex[:16]
+    incoming = request.headers.get("x-request-id", "").strip()
+    safe_id = incoming and len(incoming) <= 64 and all(32 <= ord(ch) <= 126 for ch in incoming)
+    rid = incoming if safe_id else uuid.uuid4().hex[:16]
     request.state.request_id = rid
     start = time.perf_counter()
     response = await call_next(request)
@@ -171,9 +176,21 @@ async def create_payment(body: PaymentIn, request: Request) -> dict:
     rid = request.state.request_id
     if body.payment_id in payments:  # idempotent on the merchant's id
         return payments[body.payment_id]
+    now = time.monotonic()
+    expired = [
+        payment_id for payment_id, created_at in payment_created_at.items()
+        if now - created_at > PAYMENT_RETENTION_SECONDS
+        and payments[payment_id]["status"] != "pending"
+    ]
+    for payment_id in expired:
+        payments.pop(payment_id, None)
+        payment_created_at.pop(payment_id, None)
+    if len(payments) >= MAX_PAYMENTS:
+        return JSONResponse({"detail": "payment provider is at capacity"}, status_code=503)
     p = {"payment_id": body.payment_id, "order_id": body.order_id, "amount": body.amount,
          "status": "pending"}  # fmt: skip
     payments[body.payment_id] = p
+    payment_created_at[body.payment_id] = now
     task = asyncio.create_task(_settle(body, rid))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)

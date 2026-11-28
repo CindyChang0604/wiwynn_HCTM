@@ -119,6 +119,10 @@ async def _finish(
         raise Abandoned()
 
 
+async def _discard_file(session: AsyncSession, job_id: int) -> None:
+    await session.execute(text("DELETE FROM import_files WHERE job_id = :id"), {"id": job_id})
+
+
 async def _creator_may_import(session: AsyncSession, user_id: int) -> bool:
     """DQ-5.2: a job runs with its creator's CURRENT rights, not those at
     upload time. A deactivated (or demoted to viewer) creator's job stops."""
@@ -151,6 +155,7 @@ async def process(job: dict, token: str) -> str:
             if event is None or event.status != "draft":
                 await _finish(session, job_id, token, "failed", processed=0, inserted=0,
                               errors=0, message="event is no longer a draft")  # fmt: skip
+                await _discard_file(session, job_id)
                 await session.commit()
                 return "failed"
             if not await _creator_may_import(session, job["created_by"]):
@@ -184,6 +189,7 @@ async def process(job: dict, token: str) -> str:
             except FileError as exc:
                 await _finish(session, job_id, token, "failed", processed=n, inserted=0,
                               errors=0, message=str(exc))  # fmt: skip
+                await _discard_file(session, job_id)
                 await session.commit()
                 return "failed"
             await _progress(job_id, token, n, n, event_id=event_id)
@@ -231,6 +237,27 @@ async def process(job: dict, token: str) -> str:
                 )
             errors.sort(key=lambda e: e.row_number)
 
+            current_count = (
+                await session.execute(
+                    text("SELECT count(*) FROM seats WHERE event_id = :event_id"),
+                    {"event_id": event_id},
+                )
+            ).scalar_one()
+            staged_count = (
+                await session.execute(text("SELECT count(*) FROM import_stage"))
+            ).scalar_one()
+            seat_limit = get_settings().max_seats_per_event
+            if current_count + staged_count > seat_limit:
+                message = (
+                    f"This event is limited to {seat_limit:,} seats; "
+                    "no seats from this file were imported."
+                )
+                await _finish(session, job_id, token, "failed", processed=n, inserted=0,
+                              errors=len(errors), message=message)  # fmt: skip
+                await _discard_file(session, job_id)
+                await session.commit()
+                return "failed"
+
             inserted = 0
             if errors and job["mode"] == "all_or_nothing":
                 status = "failed"
@@ -255,6 +282,7 @@ async def process(job: dict, token: str) -> str:
                 )  # fmt: skip
             await _finish(session, job_id, token, status, processed=n, inserted=inserted,
                           errors=len(errors), message=message)  # fmt: skip
+            await _discard_file(session, job_id)
             await session.commit()
             await publish_transient(event_id, {"type": "import_progress", "job_id": job_id,
                                                "status": status, "processed_rows": n,
@@ -270,6 +298,7 @@ async def process(job: dict, token: str) -> str:
             await session.rollback()
             await _finish(session, job_id, token, "cancelled", processed=0, inserted=0,
                           errors=0, message=str(exc))  # fmt: skip
+            await _discard_file(session, job_id)
             await session.commit()
             log.warning("import job %s cancelled: %s", job_id, exc)
             return "cancelled"
@@ -283,6 +312,7 @@ async def _fail_exhausted(job: dict, token: str, reason: str) -> None:
     async with get_sessionmaker()() as session:
         await _finish(session, job["id"], token, "failed", processed=0, inserted=0, errors=0,
                       message=reason)  # fmt: skip
+        await _discard_file(session, job["id"])
         await session.commit()
 
 

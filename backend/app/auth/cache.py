@@ -2,7 +2,7 @@
 
 Two keys per request:
 
-* ``auth:sess:{sid}``  -> "valid" | "revoked"
+* ``auth:sess:{sid}``  -> "valid|{uid}" | "revoked|{uid}"
 * ``auth:user:{uid}``  -> "{token_version}|{role}|{is_active}"
 
 Consistency rules (the database is always written first):
@@ -65,7 +65,15 @@ async def read(sid: str, uid: int) -> tuple[bool | None, UserState | None]:
     except Exception:
         log.warning("auth cache read failed; falling back to database")
         return None, None
-    sess = None if sess_raw is None else sess_raw == "valid"
+    sess = None
+    if sess_raw is not None:
+        try:
+            state, cached_uid = sess_raw.split("|", 1)
+            sess = state == "valid" and cached_uid == str(uid)
+        except ValueError:
+            # Ignore entries from an older format and let the database verify
+            # that this session belongs to the token's user.
+            sess = None
     user = None if user_raw is None else UserState.decode(user_raw)
     return sess, user
 
@@ -77,7 +85,8 @@ async def fill(sid: str, uid: int, session_valid: bool, user: UserState) -> None
     ttl = get_settings().auth_cache_ttl_seconds
     try:
         pipe = get_redis().pipeline(transaction=False)
-        pipe.set(_sess_key(sid), "valid" if session_valid else "revoked", ex=ttl, nx=True)
+        state = "valid" if session_valid else "revoked"
+        pipe.set(_sess_key(sid), f"{state}|{uid}", ex=ttl, nx=True)
         pipe.set(_user_key(uid), user.encode(), ex=ttl, nx=True)
         await pipe.execute()
     except Exception:
@@ -89,7 +98,8 @@ async def publish_session_revoked(sid: str) -> None:
     if not enabled():
         return
     try:
-        await get_redis().set(_sess_key(sid), "revoked", ex=get_settings().auth_cache_ttl_seconds)
+        # A revoked entry must deny any uid paired with this session id.
+        await get_redis().set(_sess_key(sid), "revoked|0", ex=get_settings().auth_cache_ttl_seconds)
     except Exception:
         log.error("auth cache write failed for session %s; stale for at most the TTL", sid)
 

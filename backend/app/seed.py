@@ -19,6 +19,8 @@ log = logging.getLogger("seed")
 
 def seed_accounts() -> list[tuple[str, str, str, str]]:
     s = get_settings()
+    if s.app_env.lower() == "production":
+        return [(s.seed_admin_email, s.seed_admin_password, "admin", "Administrator")]
     return [
         (s.seed_admin_email, s.seed_admin_password, "admin", "Test Admin"),
         (s.seed_user_email, s.seed_user_password, "user", "Test User"),

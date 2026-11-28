@@ -294,6 +294,7 @@ make test          # 等同 ./scripts/test.sh
 
 - PostgreSQL 與 Redis 各只有一個執行個體，沒有複本或自動切換。Redis 停止時訂單仍然正確（PostgreSQL 是唯一真實來源），憑證檢查改為直接查資料庫，但推播會暫停，直到 Redis 恢復後由 outbox 補送。
 - 沒有設定 HTTPS；`.env.example` 中的 `JWT_SECRET`、`PAYMENT_CALLBACK_SECRET` 與測試帳號密碼只適合本機使用，正式部署前必須更換。
+- 預設所有對外埠（HTTP 8080、PostgreSQL 5433、Redis 6380）只綁定 `127.0.0.1`。要讓其他機器連入，請設 `HTTP_BIND=0.0.0.0` 並同時設 `APP_ENV=production`：production 模式會拒絕預設或過短（< 24 字元）的密碼與金鑰，也不會建立測試用的 user / viewer 帳號。
 
 **測試**
 

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import CanCreate
 from app.auth.service import Principal
 from app.core.db import get_session
+from app.core.errors import AppError
 from app.core.pagination import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
@@ -84,15 +85,17 @@ async def get_import(
 async def get_import_errors(
     job_id: int,
     limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
-    cursor: str | None = None,
+    cursor: str | None = Query(None, max_length=2048),
     principal: Principal = CanCreate,
     session: AsyncSession = Depends(get_session),
 ):
     fp = fingerprint(job_id=job_id)
     after = decode_cursor(cursor, fp)
-    rows, last_id = await service.list_errors(
-        session, principal, job_id, limit, int(after[0]) if after else None
-    )
+    try:
+        after_id = int(after[0]) if after else None
+    except (ValueError, TypeError, IndexError, OverflowError) as exc:
+        raise AppError(422, "INVALID_CURSOR", "Invalid cursor") from exc
+    rows, last_id = await service.list_errors(session, principal, job_id, limit, after_id)
     return Page[ImportErrorOut](
         items=rows,
         next_cursor=encode_cursor([last_id], fp) if last_id else None,

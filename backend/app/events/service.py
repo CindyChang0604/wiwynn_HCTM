@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import ensure_owner_or_admin
 from app.auth.service import Principal
+from app.core.config import get_settings
 from app.core.db import plan_with_actual_values
 from app.core.errors import AppError
 from app.core.pagination import decode_cursor, encode_cursor, fingerprint
@@ -56,9 +57,7 @@ _SORTS: dict[str, tuple[str, str]] = {
 
 def _row_to_dict(row) -> dict[str, Any]:
     d = dict(row._mapping)
-    d["cover_image_url"] = (
-        f"/api/v1/events/{d['id']}/cover" if d.get("cover_image_id") else None
-    )
+    d["cover_image_url"] = f"/api/v1/events/{d['id']}/cover" if d.get("cover_image_id") else None
     if isinstance(d["zones"], str):
         d["zones"] = json.loads(d["zones"])
     if isinstance(d.get("seat_stats"), str):
@@ -334,6 +333,14 @@ async def publish_event(session: AsyncSession, principal: Principal, event_id: i
 
 async def seat_map(session: AsyncSession, principal: Principal, event_id: int) -> dict:
     event = await get_event(session, principal, event_id)
+    map_limit = get_settings().seat_map_max_seats
+    if event["seat_count"] > map_limit:
+        raise AppError(
+            413,
+            "SEAT_MAP_TOO_LARGE",
+            "Seat map is too large",
+            f"This event has more than {map_limit:,} seats; use zone-based booking.",
+        )
     await session.commit()
     # Read seq and seats in one snapshot so the seq matches the seat states
     # (the client resumes real-time updates from exactly this seq; Q4.2).
@@ -344,8 +351,9 @@ async def seat_map(session: AsyncSession, principal: Principal, event_id: int) -
     seats = (
         await session.execute(
             text("""SELECT id, zone_code, row_label, seat_number, status FROM seats
-                    WHERE event_id = :id ORDER BY zone_code, row_label, seat_number"""),
-            {"id": event_id},
+                    WHERE event_id = :id ORDER BY zone_code, row_label, seat_number
+                    LIMIT :limit"""),
+            {"id": event_id, "limit": map_limit + 1},
         )
     ).all()
     await session.commit()

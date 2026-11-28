@@ -8,6 +8,7 @@ Invalidation rules (F1-02, DQ-5.1):
                        so no token ever carries stale permissions.
 """
 
+import asyncio
 import json
 import uuid
 from dataclasses import dataclass
@@ -48,6 +49,7 @@ class Principal:
 
 
 async def register(session: AsyncSession, email: str, password: str, display_name: str):
+    password_hash = await asyncio.to_thread(hash_password, password)
     row = (
         await session.execute(
             text(
@@ -56,7 +58,7 @@ async def register(session: AsyncSession, email: str, password: str, display_nam
                     ON CONFLICT ((lower(email))) DO NOTHING
                     RETURNING {USER_COLUMNS}"""
             ),
-            {"email": email, "ph": hash_password(password), "name": display_name},
+            {"email": email, "ph": password_hash, "name": display_name},
         )
     ).first()
     if row is None:
@@ -76,9 +78,10 @@ async def login(session: AsyncSession, email: str, password: str, user_agent: st
         )
     ).first()
     if user is None:
-        verify_password(dummy_hash(), password)  # same timing as a real check
+        dummy = await asyncio.to_thread(dummy_hash)
+        await asyncio.to_thread(verify_password, dummy, password)
         raise AppError(401, "INVALID_CREDENTIALS", "Invalid email or password")
-    if not verify_password(user.password_hash, password):
+    if not await asyncio.to_thread(verify_password, user.password_hash, password):
         raise AppError(401, "INVALID_CREDENTIALS", "Invalid email or password")
     if not user.is_active:
         raise AppError(403, "USER_DISABLED", "This account has been disabled")

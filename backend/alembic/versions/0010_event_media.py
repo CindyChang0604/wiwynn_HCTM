@@ -17,7 +17,8 @@ def upgrade() -> None:
         CREATE TABLE event_images (
             id BIGSERIAL PRIMARY KEY,
             event_id BIGINT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-            mime_type TEXT NOT NULL CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/gif', 'image/webp')),
+            mime_type TEXT NOT NULL
+                CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/gif', 'image/webp')),
             data BYTEA NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )

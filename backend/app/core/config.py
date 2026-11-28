@@ -3,6 +3,7 @@
 import socket
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,7 +11,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     # --- Runtime ---
-    app_env: str = "production"
+    app_env: str = "development"
     instance_id: str = socket.gethostname()
     log_level: str = "INFO"
     # Routine access-log lines (fast, successful requests) written to the
@@ -21,6 +22,11 @@ class Settings(BaseSettings):
 
     # --- Infrastructure ---
     database_url: str = "postgresql+asyncpg://hctm:hctm@postgres:5432/hctm"
+    app_db_user: str = "hctm_app"
+    app_db_password: str = "hctm_app_dev_only"
+    # Only the migrate container receives this (docker-compose.yml blanks it
+    # elsewhere); when blank it is not checked.
+    postgres_password: str = ""
     db_pool_size: int = 20
     db_max_overflow: int = 10
     # How long a request waits for a free pooled connection before it is
@@ -52,6 +58,11 @@ class Settings(BaseSettings):
     # --- Seat import ---
     import_max_bytes: int = 20 * 1024 * 1024
     import_max_rows: int = 100_000
+    max_import_storage_per_user_bytes: int = 50 * 1024 * 1024
+    max_images_per_event: int = 20
+    max_image_storage_per_user_bytes: int = 50 * 1024 * 1024
+    max_seats_per_event: int = 100_000
+    seat_map_max_seats: int = 20_000
 
     # --- Payment mock ---
     payment_mock_url: str = "http://payment-mock:9000"
@@ -100,6 +111,30 @@ class Settings(BaseSettings):
     seed_user_password: str = "User#2026"
     seed_viewer_email: str = "viewer@hctm.local"
     seed_viewer_password: str = "Viewer#2026"
+
+    @model_validator(mode="after")
+    def require_production_secrets(self):
+        if self.app_env.lower() == "production":
+            required = {
+                "JWT_SECRET": self.jwt_secret,
+                "PAYMENT_CALLBACK_SECRET": self.payment_callback_secret,
+                "SEED_ADMIN_PASSWORD": self.seed_admin_password,
+                "APP_DB_PASSWORD": self.app_db_password,
+            }
+            if self.postgres_password:
+                required["POSTGRES_PASSWORD"] = self.postgres_password
+            defaults = {"change-me", "change-me-too", "Admin#2026", "hctm", "hctm_app_dev_only"}
+            invalid = [name for name, value in required.items()
+                       if value in defaults or len(value) < 24]
+            if len(set(required.values())) != len(required):
+                invalid.extend(name for name, value in required.items()
+                               if list(required.values()).count(value) > 1)
+            if invalid:
+                raise ValueError(
+                    "Production requires distinct secrets of at least 24 characters: "
+                    + ", ".join(dict.fromkeys(invalid))
+                )
+        return self
 
 
 @lru_cache

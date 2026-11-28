@@ -42,7 +42,7 @@ DETAIL_SQL = """
 SELECT o.id,
        (o.created_at AT TIME ZONE :tz) AS created_local,
        (o.paid_at AT TIME ZONE :tz) AS paid_local,
-       u.email,
+       CASE WHEN :include_emails THEN u.email ELSE '' END AS email,
        o.quantity,
        (SELECT string_agg(s.zone_code || ' ' || s.row_label || '-' || s.seat_number, ', '
                           ORDER BY s.zone_code, s.row_label, s.seat_number)
@@ -77,7 +77,7 @@ WHERE z.event_id = :e
 GROUP BY z.id ORDER BY z.zone_code
 """
 
-DETAIL_HEADERS = ["訂單編號", "下單時間（{tz}）", "付款時間（{tz}）", "買家 Email", "張數", "座位",
+DETAIL_HEADERS = ["訂單編號", "下單時間（{tz}）", "付款時間（{tz}）", "買家 Email（管理員／主辦人）", "張數", "座位",
                   "票價小計（元）", "服務費（元）", "總金額（元）"]  # fmt: skip
 
 
@@ -99,12 +99,28 @@ def ensure_can_read(principal: Principal, event: dict) -> None:
     raise AppError(403, "FORBIDDEN", "Forbidden", "Only the event's creator can see its report.")
 
 
+async def authorize_sales_report(
+    session: AsyncSession, principal: Principal, event_id: int
+) -> None:
+    """Check access before the router reserves the single export slot."""
+    event = await get_event(session, principal, event_id)
+    ensure_can_read(principal, event)
+
+
 class _Book:
     """Thin wrapper so every XlsxWriter call happens in the worker thread."""
 
     def __init__(self, path: str) -> None:
-        self.wb = xlsxwriter.Workbook(path, {"constant_memory": True, "in_memory": False,
-                                             "tmpdir": os.path.dirname(path)})  # fmt: skip
+        self.wb = xlsxwriter.Workbook(
+            path,
+            {
+                "constant_memory": True,
+                "in_memory": False,
+                "tmpdir": os.path.dirname(path),
+                "strings_to_formulas": False,
+                "strings_to_urls": False,
+            },
+        )
         self.bold = self.wb.add_format({"bold": True})
         self.money = self.wb.add_format({"num_format": "#,##0"})
         self.int = self.wb.add_format({"num_format": "0"})
@@ -137,7 +153,7 @@ class _Book:
             if value is None:
                 ws.write_blank(r, 1, None)
             elif fmt is None:
-                ws.write(r, 1, value)
+                ws.write_string(r, 1, str(value))
             else:
                 ws.write(r, 1, value, fmt)
 
@@ -149,7 +165,7 @@ class _Book:
         ws.set_column(0, 8, 14)
         for r, z in enumerate(zones, start=1):
             ws.write(r, 0, z.zone_code)
-            ws.write(r, 1, z.name or "")
+            ws.write_string(r, 1, z.name or "")
             ws.write_number(r, 2, z.price, self.money)
             ws.write_number(r, 3, z.seats, self.int)
             ws.write_number(r, 4, z.sold, self.int)
@@ -215,7 +231,10 @@ async def build_sales_report(
         await asyncio.to_thread(book.summary, event, totals, tz, times.now)
         await asyncio.to_thread(book.zones, zones)
         await asyncio.to_thread(book.start_detail, tz)
-        result = await session.stream(text(DETAIL_SQL), {"e": event_id, "tz": tz})
+        result = await session.stream(
+            text(DETAIL_SQL),
+            {"e": event_id, "tz": tz, "include_emails": principal.role != "viewer"},
+        )
         async for batch in result.partitions(FETCH_ROWS):
             await asyncio.to_thread(book.detail_rows, batch)
         await asyncio.to_thread(book.close)

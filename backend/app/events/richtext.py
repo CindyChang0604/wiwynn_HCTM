@@ -7,7 +7,7 @@ from html.parser import HTMLParser
 _ALLOWED = {
     "p", "div", "br", "strong", "b", "em", "i", "u", "ul", "ol", "li",
     "h2", "h3", "blockquote", "img",
-}
+}  # fmt: skip
 _VOID = {"br", "img"}
 
 

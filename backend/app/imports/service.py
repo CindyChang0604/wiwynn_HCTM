@@ -24,6 +24,13 @@ JOB_COLUMNS = """id, event_id, status, mode, file_name, file_format, total_rows,
 _CHUNK = 1024 * 1024
 
 
+def _csv_safe(value: object) -> str:
+    text_value = str(value or "")
+    if text_value.lstrip(" \t\r\n")[:1] in {"=", "+", "-", "@"}:
+        return "'" + text_value
+    return text_value
+
+
 def job_out(row) -> dict:
     d = dict(row._mapping)
     if d["status"] in ("succeeded", "failed", "cancelled"):
@@ -54,7 +61,8 @@ async def read_upload(upload: UploadFile) -> bytes:
 async def _event_for_import(session: AsyncSession, principal: Principal, event_id: int):
     row = (
         await session.execute(
-            text("SELECT id, owner_id, status FROM events WHERE id = :id"), {"id": event_id}
+            text("SELECT id, owner_id, status FROM events WHERE id = :id FOR UPDATE"),
+            {"id": event_id},
         )
     ).first()
     if row is None or (
@@ -82,7 +90,11 @@ async def create_job(
     """Return (job, created). The same file for the same event returns the
     existing job instead of importing twice (F2-15), even under concurrent
     uploads: the unique (event_id, file_sha256) constraint decides."""
-    await _event_for_import(session, principal, event_id)
+    event = await _event_for_import(session, principal, event_id)
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(concat('import-storage:', :owner), 0))"),
+        {"owner": event.owner_id},
+    )
     fmt = detect_format(filename, content_type, content[:64])
     total = estimate_rows(content, fmt)
     limit = get_settings().import_max_rows
@@ -95,6 +107,33 @@ async def create_job(
             f"The file has {total} data rows; the limit is {limit}.",
         )  # fmt: skip
     sha = hashlib.sha256(content).hexdigest()
+    existing = (
+        await session.execute(
+            text(f"SELECT {JOB_COLUMNS} FROM import_jobs WHERE event_id = :e AND file_sha256 = :sha"),
+            {"e": event_id, "sha": sha},
+        )
+    ).first()
+    if existing is not None:
+        await session.commit()
+        return job_out(existing), False
+    stored_bytes = (
+        await session.execute(
+            text("""SELECT COALESCE(sum(octet_length(f.content)), 0)
+                    FROM import_files f
+                    JOIN import_jobs j ON j.id = f.job_id
+                    JOIN events e ON e.id = j.event_id
+                    WHERE e.owner_id = :owner"""),
+            {"owner": event.owner_id},
+        )
+    ).scalar_one()
+    limit_bytes = get_settings().max_import_storage_per_user_bytes
+    if stored_bytes + len(content) > limit_bytes:
+        raise AppError(
+            413,
+            "IMPORT_STORAGE_QUOTA_EXCEEDED",
+            "Import storage quota exceeded",
+            f"Pending and running import files are limited to {limit_bytes // (1024 * 1024)} MB per owner.",
+        )
     row = (
         await session.execute(
             text(f"""INSERT INTO import_jobs
@@ -177,7 +216,9 @@ async def stream_errors_csv(job_id: int) -> AsyncIterator[str]:
         async for batch in result.partitions(1000):
             buf = io.StringIO()
             writer = csv.writer(buf, lineterminator="\n")
-            writer.writerows((r.row_number, r.reason, r.raw or "") for r in batch)
+            writer.writerows(
+                (r.row_number, _csv_safe(r.reason), _csv_safe(r.raw)) for r in batch
+            )
             yield buf.getvalue()
 
 

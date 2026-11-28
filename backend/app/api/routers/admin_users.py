@@ -8,6 +8,7 @@ from app.auth import service
 from app.auth.deps import AdminOnly
 from app.auth.service import USER_COLUMNS, Principal
 from app.core.db import get_session
+from app.core.errors import AppError
 from app.core.pagination import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
@@ -27,7 +28,7 @@ async def list_users(
     is_active: bool | None = None,
     q: str | None = Query(None, max_length=100, description="Substring of email or name"),
     limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
-    cursor: str | None = None,
+    cursor: str | None = Query(None, max_length=2048),
     _: Principal = AdminOnly,
     session: AsyncSession = Depends(get_session),
 ):
@@ -46,7 +47,10 @@ async def list_users(
         params["q"] = f"%{q}%"
     if after is not None:
         where.append("id > :after")
-        params["after"] = int(after[0])
+        try:
+            params["after"] = int(after[0])
+        except (ValueError, TypeError, IndexError, OverflowError) as exc:
+            raise AppError(422, "INVALID_CURSOR", "Invalid cursor") from exc
     rows = (
         await session.execute(
             text(

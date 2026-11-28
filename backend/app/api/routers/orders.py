@@ -122,7 +122,7 @@ async def list_orders(
     event_id: int | None = None,
     status: OrderStatus | None = None,
     limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
-    cursor: str | None = None,
+    cursor: str | None = Query(None, max_length=2048),
     principal: Principal = CanCreate,
     session: AsyncSession = Depends(get_session),
 ):
