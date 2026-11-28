@@ -30,6 +30,9 @@ services:
       retries: 30
 
   tests:
+    # Fixed tag: scripts/test.sh runs each invocation as its own compose
+    # project, and every project reuses this one image instead of building its own.
+    image: hctm-test-tests
     build:
       context: ./backend
       target: test
