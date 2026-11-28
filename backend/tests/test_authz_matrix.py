@@ -100,6 +100,20 @@ MATRIX: dict[tuple[str, str], Rule] = {
     ("GET", "/api/v1/events/{event_id}"): Rule(
         AUTHED, lambda ctx: (f"/api/v1/events/{ctx['published']}", {})
     ),
+    ("POST", "/api/v1/events/{event_id}/images"): Rule(
+        OWNER_OR_ADMIN,
+        lambda ctx: (
+            f"/api/v1/events/{ctx['draft']}/images",
+            {"files": {"file": ("tiny.png", b"\\x89PNG\\r\\n\\x1a\\n")}},
+        ),
+    ),
+    ("GET", "/api/v1/events/{event_id}/images/{image_id}"): Rule(
+        AUTHED,
+        lambda ctx: (f"/api/v1/events/{ctx['published']}/images/999999", {}),
+    ),
+    ("GET", "/api/v1/events/{event_id}/cover"): Rule(
+        AUTHED, lambda ctx: (f"/api/v1/events/{ctx['published']}/cover", {})
+    ),
     ("PATCH", "/api/v1/events/{event_id}"): Rule(
         OWNER_OR_ADMIN,
         lambda ctx: (

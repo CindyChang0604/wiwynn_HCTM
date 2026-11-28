@@ -1,5 +1,6 @@
 // Tiny DOM helpers. Every piece of server data goes in through textContent or
 // attributes, never innerHTML, so user-supplied text cannot inject markup.
+import { authenticatedImageUrl } from "./api.js";
 
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -27,6 +28,55 @@ export function clear(el, ...children) {
   el.replaceChildren();
   append(el, children);
   return el;
+}
+
+// Render the backend-sanitized event description through a small client allowlist too.
+export function appendRichText(target, html, eventId) {
+  const parsed = new DOMParser().parseFromString(String(html || ""), "text/html");
+  const allowed = new Set(["P", "DIV", "BR", "STRONG", "B", "EM", "I", "U", "UL", "OL", "LI", "H2", "H3", "BLOCKQUOTE", "IMG"]);
+  const copy = (source, parent) => {
+    if (source.nodeType === Node.TEXT_NODE) { parent.append(document.createTextNode(source.nodeValue)); return; }
+    if (source.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = source.tagName;
+    if (!allowed.has(tag)) { for (const child of source.childNodes) copy(child, parent); return; }
+    if (tag === "IMG") {
+      const src = source.getAttribute("src") || "";
+      if (new RegExp(`^/api/v1/events/${eventId}/images/[1-9][0-9]*$`).test(src)) {
+        parent.append(h("img", { src, alt: source.getAttribute("alt") || "", loading: "lazy",
+          dataset: { apiSrc: src } }));
+      }
+      return;
+    }
+    const el = document.createElement(tag.toLowerCase());
+    for (const child of source.childNodes) copy(child, el);
+    parent.append(el);
+  };
+  for (const child of parsed.body.childNodes) copy(child, target);
+}
+
+export async function hydrateRichImages(target) {
+  const images = [...target.querySelectorAll("img[src^='/api/v1/events/']")];
+  await Promise.all(images.map(async (img) => {
+    const path = img.dataset.apiSrc || img.getAttribute("src");
+    img.dataset.apiSrc = path;
+    try { img.src = await authenticatedImageUrl(path); }
+    catch { img.remove(); }
+  }));
+}
+
+export function richTextHtml(target) {
+  const copy = target.cloneNode(true);
+  for (const img of copy.querySelectorAll("img[data-api-src]")) {
+    img.setAttribute("src", img.dataset.apiSrc);
+    delete img.dataset.apiSrc;
+  }
+  return copy.innerHTML;
+}
+
+export async function hydrateEventImage(img, path) {
+  if (!img || !path) return;
+  try { img.src = await authenticatedImageUrl(path); }
+  catch { img.removeAttribute("src"); }
 }
 
 const money = new Intl.NumberFormat("zh-TW");

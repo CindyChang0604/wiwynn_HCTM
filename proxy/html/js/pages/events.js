@@ -3,7 +3,7 @@
 
 import { get, qs, serverNow } from "../api.js";
 import { badge, clear, errorBox, field, flipClock, fmtClock, fmtDate, fmtDuration, fmtMoney, fmtNum,
-  fmtWhen, h, CATEGORIES, categoryName } from "../ui.js";
+  fmtWhen, h, CATEGORIES, categoryName, hydrateEventImage } from "../ui.js";
 
 export function saleState(e, now = serverNow()) {
   const start = Date.parse(e.sale_start_at), end = Date.parse(e.sale_end_at);
@@ -81,9 +81,13 @@ export async function render(root) {
   function row(e) {
     const [kind, label] = saleState(e);
     const status = h("td", { class: "state" });
+    const cover = e.cover_image_url
+      ? h("img", { class: "event-thumb", alt: `${e.title} 主圖`, loading: "lazy" }) : null;
+    if (cover) hydrateEventImage(cover, e.cover_image_url);
     const tr = h("tr", { class: kind === "ended" ? "ended" : null },
       h("td", { class: "when" }, h("b", {}, fmtClock(e.sale_start_at)), h("span", {}, fmtDate(e.sale_start_at))),
       h("td", { class: "ev" },
+        cover,
         h("a", { class: "title", href: `#/events/${e.id}` }, e.title),
         h("div", { class: "small muted" }, `${categoryName(e.category)}・${fmtNum(e.seat_count)} 席`)),
       h("td", { class: "venue" }, e.venue),

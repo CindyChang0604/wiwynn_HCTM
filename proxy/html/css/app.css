@@ -30,6 +30,7 @@ h3 { font-size: 1rem; margin: .9rem 0 .4rem; }
 .muted { color: var(--muted); }
 .small { font-size: .875rem; }
 .event-description { white-space: pre-wrap; }
+.event-description img { display: block; max-width: 100%; max-height: 32rem; object-fit: contain; margin: .75rem 0; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85em; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .figure { font-family: var(--num); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -124,8 +125,17 @@ main > .band:first-child, main > div:first-child > .band:first-child { margin-to
 .layout-2 { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: flex-start; }
 .layout-2 > :first-child { flex: 999 1 600px; min-width: 0; }
 .layout-2 > :last-child { flex: 1 1 340px; max-width: 440px; min-width: 0; }
+.manage-event-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start;
+  gap: 1rem; margin-bottom: .75rem; }
+.manage-event-heading h1 { min-width: 0; margin-top: 0; }
+.manage-event-actions { justify-content: flex-end; flex-wrap: wrap; }
 .layout-monitor { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 1.25rem; align-items: start; }
-@media (max-width: 900px) { .layout-monitor { grid-template-columns: 1fr; } .layout-2 > :last-child { max-width: none; } }
+@media (max-width: 900px) {
+  .layout-monitor { grid-template-columns: 1fr; }
+  .layout-2 > :last-child { max-width: none; }
+  .manage-event-heading { grid-template-columns: minmax(0, 1fr); }
+  .manage-event-actions { justify-content: flex-start; }
+}
 
 /* --- controls */
 button, .button { font: inherit; font-weight: 500; min-height: 44px; padding: 0 1.1rem; border-radius: var(--radius);
@@ -180,6 +190,17 @@ textarea { min-height: 6rem; }
 .dd-list.small .dd-opt { min-height: 34px; padding: .3rem .6rem; font-size: .875rem; }
 input[type="checkbox"], input[type="radio"] { min-height: 0; accent-color: var(--ink); }
 .field { display: grid; gap: .3rem; margin-bottom: .9rem; min-width: 0; }
+.rich-editor { min-width: 0; }
+.rich-toolbar { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .4rem; }
+.rich-editor-body { min-height: 9rem; max-height: 28rem; overflow: auto; padding: .7rem .8rem; border: var(--frame);
+  border-radius: var(--radius); outline-offset: 2px; overflow-wrap: anywhere; }
+.rich-editor-body img { display: block; max-width: 100%; max-height: 24rem; object-fit: contain; }
+.rich-editor-body > :first-child { margin-top: 0; }
+.rich-editor-body > :last-child { margin-bottom: 0; }
+.cover-editor { background: var(--paper); border: var(--frame); border-radius: 6px; padding: 1rem; margin-bottom: 1rem; min-width: 0; }
+.cover-editor .field, .cover-editor .field > input { width: 100%; min-width: 0; }
+.cover-editor input[type="file"] { overflow: hidden; text-overflow: ellipsis; }
+.cover-preview { display: block; max-width: 100%; max-height: 16rem; object-fit: contain; margin: .5rem 0; }
 .seat-import-form { display: grid; gap: .2rem; min-width: 0; }
 .seat-import-form .field, .seat-import-form .field > input, .seat-import-form .field > select { width: 100%; min-width: 0; }
 .seat-import-form input[type="file"] { overflow: hidden; text-overflow: ellipsis; }
@@ -221,6 +242,7 @@ details summary { cursor: pointer; min-height: 32px; }
   font-variant-numeric: tabular-nums; }
 .board .when span { display: block; margin-top: .3rem; font-size: .875rem; }
 .board .title { font-size: 1.125rem; font-weight: 700; text-decoration: none; }
+.event-thumb { display: block; width: 7rem; height: 4rem; object-fit: cover; border-radius: 4px; margin: 0 0 .35rem; }
 .board .title:hover { text-decoration: underline; }
 .board tr.ended { color: var(--muted); }
 .board tr.ended .title { color: var(--muted); }
@@ -265,6 +287,7 @@ details summary { cursor: pointer; min-height: 32px; }
 .event-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 1rem;
   margin-bottom: 1.5rem; }
 .event-head h1 { display: flex; align-items: center; gap: .9rem; flex-wrap: wrap; margin: .25rem 0 .35rem; }
+.event-cover { display: block; width: min(100%, 70rem); max-height: 28rem; object-fit: cover; border-radius: 6px; margin: .75rem 0; }
 .event-head p { margin: 0; }
 .back { font-size: .875rem; }
 .seatmap-panel { border: var(--frame); border-radius: 6px; padding: 1.25rem; display: grid; gap: 1rem; position: relative; }

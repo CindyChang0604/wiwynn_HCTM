@@ -68,6 +68,18 @@ function safeJson(t) {
 export const get = (p) => api("GET", p).then((r) => r.data);
 export const post = (p, body, opts = {}) => api("POST", p, { body, ...opts }).then((r) => r.data);
 
+const privateImageUrls = new Map();
+export async function authenticatedImageUrl(path) {
+  const cacheKey = `${auth.token || "guest"}:${path}`;
+  if (privateImageUrls.has(cacheKey)) return privateImageUrls.get(cacheKey);
+  const headers = auth.token ? { Authorization: `Bearer ${auth.token}` } : {};
+  const res = await fetch(path, { headers });
+  if (!res.ok) throw new Error(`Image request failed (${res.status})`);
+  const url = URL.createObjectURL(await res.blob());
+  privateImageUrls.set(cacheKey, url);
+  return url;
+}
+
 export function qs(params) {
   const s = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") s.set(k, v);

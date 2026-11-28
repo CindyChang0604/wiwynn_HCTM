@@ -1,11 +1,11 @@
 // Event page: live seat map (WebSocket, seq-ordered, self-healing) and buying.
 
-import { api, auth, download, get, newIdempotencyKey, qs, serverNow, wsUrl } from "../api.js";
+import { api, auth, get, newIdempotencyKey, qs, serverNow, wsUrl } from "../api.js";
 import { canBuy, isAdmin, route } from "../app.js";
 import { SeatCanvas } from "../seatmap.js";
 import { SeatStream } from "../stream.js";
-import { badge, clear, errorBox, errorMessage, field, flipClock, fmtMoney, fmtWhen, h, statusText,
-  toast, categoryName } from "../ui.js";
+import { badge, clear, errorBox, field, flipClock, fmtMoney, fmtWhen, h, statusText,
+  toast, categoryName, appendRichText, hydrateRichImages, hydrateEventImage } from "../ui.js";
 import { saleState } from "./events.js";
 
 const MAX_TICKETS = 4;
@@ -22,8 +22,11 @@ export async function render(root, { id }) {
   const zoneName = new Map(event.zones.map((z) => [z.zone_code, z.name]));
   const [saleKind, saleLabel] = saleState(event);
   const buying = canBuy() && saleKind === "onsale";
-  const me = auth.user;
-  const mayReport = me && (me.role !== "user" || me.id === event.owner_id);
+  const description = h("div", { class: "event-description", style: { marginTop: ".5rem", maxWidth: "70ch" } });
+  appendRichText(description, event.description, eventId);
+  await hydrateRichImages(description);
+  const cover = event.cover_image_url ? h("img", { class: "event-cover", alt: `${event.title} 主圖` }) : null;
+  if (cover) await hydrateEventImage(cover, event.cover_image_url);
 
   // --- my unpaid orders on this event: their seats are shown as "mine"
   const mine = new Set();
@@ -57,12 +60,12 @@ export async function render(root, { id }) {
   clear(root,
     h("div", { class: "event-head" },
       h("div", {},
-        h("a", { class: "back", href: "#/events" }, "回活動列表"),
+        cover,
         h("h1", {}, event.title, badge(saleLabel, saleKind)),
         h("p", { class: "muted" }, `${event.venue}・${categoryName(event.category)}・販售 ${fmtWhen(event.sale_start_at)}`
           + ` 到 ${fmtWhen(event.sale_end_at)}`),
-        event.description ? h("p", { class: "event-description", style: { marginTop: ".5rem", maxWidth: "70ch" } }, event.description) : null),
-      h("div", { class: "row wrap" }, conn, seqText, mayReport ? reportButton(eventId) : null)),
+        event.description ? description : null),
+      h("div", { class: "row wrap" }, conn, seqText)),
     h("div", { class: "layout-2" },
       h("section", { class: "seatmap-panel", "aria-label": "座位圖" },
         h("div", { class: "row between wrap" }, legend(), counts),
@@ -233,7 +236,7 @@ export async function render(root, { id }) {
           h("span", {}, fmtMoney(zonePrice.get(seatInfo.get(sid)?.zone_code) ?? 0),
             h("button", { type: "button", class: "link", "aria-label": `移除 ${seatName(sid)}`,
               onclick: () => { selected.delete(sid); map.update([sid]); renderBuy(); } }, "移除")))))
-          : h("p", { class: "empty-pick" }, `在座位圖上點空位來選，最多 ${MAX_TICKETS} 張。`),
+          : h("p", { class: "empty-pick" }, `在座位圖上點空位來選，最多 ${MAX_TICKETS} 張`),
       ];
     } else {
       const zone = h("select", {}, event.zones.map((z) => h("option", { value: z.zone_code },
@@ -314,23 +317,3 @@ function legend() {
     item("mine", "我的保留"), item("held", "他人保留"), item("sold", "已售出"));
 }
 
-function reportButton(eventId) {
-  const tz = h("select", { "aria-label": "報表時區" },
-    ["Asia/Taipei", "UTC", "Asia/Tokyo", "America/Los_Angeles"].map((z) => h("option", { value: z }, z)));
-  const btn = h("button", {
-    onclick: async () => {
-      btn.disabled = true;
-      btn.textContent = "產生中…";
-      try {
-        await download(`/api/v1/events/${eventId}/reports/sales.xlsx${qs({ tz: tz.value })}`,
-          `sales-event-${eventId}.xlsx`);
-      } catch (e) {
-        toast(errorMessage(e), "error", 6000);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "下載銷售報表";
-      }
-    },
-  }, "下載銷售報表");
-  return h("div", { class: "row" }, tz, btn);
-}

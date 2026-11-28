@@ -33,7 +33,7 @@ class ZoneOut(BaseModel):
 
 class EventCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    description: str = Field("", max_length=5000)
+    description: str = Field("", max_length=50000)
     category: Category
     venue: str = Field(min_length=1, max_length=200)
     sale_start_at: datetime
@@ -62,7 +62,7 @@ class EventPatch(BaseModel):
     while the event is a draft; see DESIGN.md assumption A5."""
 
     title: str | None = Field(None, min_length=1, max_length=200)
-    description: str | None = Field(None, max_length=5000)
+    description: str | None = Field(None, max_length=50000)
     category: Category | None = None
     venue: str | None = Field(None, min_length=1, max_length=200)
     sale_start_at: datetime | None = None
@@ -96,6 +96,7 @@ class EventOut(BaseModel):
     owner_id: int
     title: str
     description: str
+    cover_image_url: str | None = None
     category: str
     venue: str
     sale_start_at: datetime

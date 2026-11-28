@@ -4,7 +4,8 @@
 
 import { api, download, get, qs } from "../api.js";
 import { isAdmin } from "../app.js";
-import { badge, clear, errorBox, errorMessage, field, fmtTime, h, isoToLocalInput,
+import { appendRichText, badge, clear, errorBox, errorMessage, field, fmtTime, h, hydrateEventImage,
+  hydrateRichImages, isoToLocalInput, richTextHtml,
   localInputToIso, statusText, toast, CATEGORIES } from "../ui.js";
 
 export function render(root, params, view) {
@@ -82,7 +83,53 @@ async function form(root, eventId) {
     CATEGORIES.map(([c, name]) => h("option", { value: c, selected: c === event?.category }, name)),
     legacy ? h("option", { value: event.category, selected: true }, event.category) : null);
   const venue = inp("venue", event?.venue, { required: true, maxlength: 200 });
-  const description = h("textarea", { rows: 3, maxlength: 5000 }, event?.description || "");
+  const description = h("div", { class: "rich-editor-body", contenteditable: "true", role: "textbox",
+    "aria-multiline": "true", "aria-label": "活動說明" });
+  if (event) appendRichText(description, event.description, event.id);
+  await hydrateRichImages(description);
+  const richToolbar = h("div", { class: "rich-toolbar", role: "toolbar", "aria-label": "說明文字格式" },
+    [["bold", "粗體"], ["italic", "斜體"], ["underline", "底線"],
+      ["insertUnorderedList", "項目清單"], ["insertOrderedList", "編號清單"]].map(([command, label]) =>
+      h("button", { type: "button", class: "small", title: label, onmousedown: (ev) => ev.preventDefault(), onclick: () => {
+        description.focus(); document.execCommand(command);
+      } }, label)));
+  const inlineImage = h("input", { type: "file", accept: "image/jpeg,image/png,image/gif,image/webp", hidden: true,
+    onchange: async () => {
+      const file = inlineImage.files?.[0];
+      if (!file || !event) return;
+      const fd = new FormData(); fd.append("file", file);
+      try {
+        const { data } = await api("POST", `/api/v1/events/${event.id}/images`, { form: fd });
+        description.focus();
+        document.execCommand("insertHTML", false, `<img src="${data.url}" alt="">`);
+        await hydrateRichImages(description);
+        inlineImage.value = "";
+      } catch (e) { clear(msg, errorBox(e)); }
+    } });
+  richToolbar.append(h("button", { type: "button", class: "small", disabled: !event,
+    onmousedown: (ev) => ev.preventDefault(),
+    onclick: () => inlineImage.click() }, "插入圖片"));
+  const richText = h("div", { class: "rich-editor" }, richToolbar, description, inlineImage,
+    !event ? h("small", { class: "muted" }, "建立活動後即可插入說明圖片。") : null);
+  const coverPreview = event?.cover_image_url
+    ? h("img", { class: "cover-preview", alt: "活動主圖預覽" })
+    : h("p", { class: "muted small" }, "尚未設定主圖");
+  if (event?.cover_image_url) await hydrateEventImage(coverPreview, event.cover_image_url);
+  const coverFile = h("input", { type: "file", accept: "image/jpeg,image/png,image/gif,image/webp", disabled: !event,
+    onchange: async () => {
+      const file = coverFile.files?.[0];
+      if (!file || !event) return;
+      const fd = new FormData(); fd.append("file", file);
+      try {
+        const r = await api("POST", `/api/v1/events/${event.id}/images?kind=cover`, { form: fd });
+        event.cover_image_url = r.data.cover_image_url;
+        etag = r.etag || etag;
+        await hydrateEventImage(coverPreview, event.cover_image_url);
+        toast("主圖已更新", "success");
+      } catch (e) { clear(msg, errorBox(e)); }
+    } });
+  const cover = h("div", { class: "cover-editor" }, field("活動主圖（JPEG、PNG、GIF 或 WebP，最大 5 MB）", coverFile), coverPreview,
+    !event ? h("small", { class: "muted" }, "建立活動後即可上傳主圖。") : null);
   const start = inp("start", isoToLocalInput(event?.sale_start_at), { type: "datetime-local", required: true });
   const end = inp("end", isoToLocalInput(event?.sale_end_at), { type: "datetime-local", required: true });
   const zonesBody = h("tbody");
@@ -105,7 +152,7 @@ async function form(root, eventId) {
     ev.preventDefault();
     clear(msg);
     const body = { title: title.value, category: category.value, venue: venue.value,
-      description: description.value, sale_start_at: localInputToIso(start.value),
+      description: richTextHtml(description), sale_start_at: localInputToIso(start.value),
       sale_end_at: localInputToIso(end.value) };
     if (draft) body.zones = zones();
     try {
@@ -132,12 +179,13 @@ async function form(root, eventId) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   clear(root,
     h("p", {}, h("a", { href: "#/manage" }, "← 活動清單")),
-    h("div", { class: "row between wrap" },
+    h("div", { class: "manage-event-heading" },
       h("h1", {}, event ? `編輯：${event.title} ` : "建立活動", event ? badge(statusText(event.status), event.status) : null),
       event ? actions() : null),
     h("div", { class: "layout-2" },
       h("form", { class: "card", onsubmit: save },
-        field("標題", title), field("類別", category), field("場地", venue), field("說明", description),
+        field("標題", title), field("類別", category), field("場地", venue),
+        h("div", { class: "field" }, h("span", {}, "說明（可加粗、斜體、底線、清單與圖片）"), richText),
         h("div", { class: "row fields" }, field(`開賣時間（${tz}）`, start), field(`截止時間（${tz}）`, end)),
         h("h3", {}, "區域與票價"),
         draft ? null : h("p", { class: "muted small" }, "活動發布後，區域與票價不能再修改（DESIGN.md A5）。"),
@@ -148,11 +196,11 @@ async function form(root, eventId) {
         msg,
         h("div", { class: "form-actions" },
           h("button", { type: "submit", class: "primary" }, event ? "儲存變更" : "建立草稿"))),
-      event ? importPanel(event) : h("section", { class: "card muted" }, "建立後即可上傳座位檔。")));
+      event ? h("div", {}, cover, importPanel(event)) : h("section", { class: "card muted" }, "建立後即可上傳座位檔。")));
   if (!draft) for (const i of zonesBody.querySelectorAll("input")) i.disabled = true;
 
   function actions() {
-    const box = h("div", { class: "row" });
+    const box = h("div", { class: "row manage-event-actions" });
     if (event.status === "draft") {
       box.append(h("button", { class: "primary", onclick: async () => {
         try {

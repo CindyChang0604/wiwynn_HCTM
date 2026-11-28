@@ -2,13 +2,16 @@
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi import APIRouter, Depends, File, Header, Query, Response, UploadFile
+from fastapi.responses import Response as RawResponse
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import CanCreate, CurrentUser
+from app.auth.deps import CanCreate, CurrentUser, ensure_owner_or_admin
 from app.auth.service import Principal
 from app.core.db import get_session
 from app.core.etag import etag, parse_if_match
+from app.core.errors import AppError
 from app.core.pagination import DEFAULT_LIMIT, MAX_LIMIT, Page
 from app.events import service
 from app.realtime.replay import MAX_REPLAY
@@ -23,6 +26,19 @@ from app.schemas.events import (
 )
 
 router = APIRouter(prefix="/events", tags=["events"])
+_IMAGE_LIMIT = 5 * 1024 * 1024
+
+
+def _image_type(data: bytes) -> str | None:
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 _IF_MATCH = Header(
     None,
@@ -113,6 +129,90 @@ async def update_event(
     event = await service.update_event(session, principal, event_id, body, expected)
     response.headers["ETag"] = etag(event["version"])
     return event
+
+
+@router.post("/{event_id}/images", summary="Upload a description or cover image")
+async def upload_event_image(
+    event_id: int,
+    response: Response,
+    file: UploadFile = File(...),
+    kind: str = Query("inline", pattern="^(inline|cover)$"),
+    principal: Principal = CanCreate,
+    session: AsyncSession = Depends(get_session),
+):
+    row = (await session.execute(
+        text("SELECT id, owner_id FROM events WHERE id = :id FOR UPDATE"),
+        {"id": event_id},
+    )).first()
+    if row is None:
+        raise AppError(404, "NOT_FOUND", "Event not found")
+    ensure_owner_or_admin(principal, row.owner_id)
+    data = await file.read(_IMAGE_LIMIT + 1)
+    if len(data) > _IMAGE_LIMIT:
+        raise AppError(413, "IMAGE_TOO_LARGE", "Image is too large", "Maximum image size is 5 MB.")
+    mime_type = _image_type(data)
+    if mime_type is None:
+        raise AppError(422, "INVALID_IMAGE", "Unsupported image", "Use JPEG, PNG, GIF, or WebP.")
+    image_id = (await session.execute(
+        text("""INSERT INTO event_images (event_id, mime_type, data)
+                       VALUES (:event_id, :mime, :data) RETURNING id"""),
+        {"event_id": event_id, "mime": mime_type, "data": data},
+    )).scalar_one()
+    if kind == "cover":
+        version = (await session.execute(
+            text("""UPDATE events SET cover_image_id = :image_id,
+                           version = version + 1, updated_at = now()
+                       WHERE id = :id RETURNING version"""),
+            {"id": event_id, "image_id": image_id},
+        )).scalar_one()
+        response.headers["ETag"] = etag(version)
+    await session.commit()
+    return {"id": image_id, "url": f"/api/v1/events/{event_id}/images/{image_id}",
+            "cover_image_url": f"/api/v1/events/{event_id}/cover" if kind == "cover" else None}
+
+
+@router.get("/{event_id}/images/{image_id}", include_in_schema=False)
+async def get_event_image(
+    event_id: int,
+    image_id: int,
+    principal: Principal = CurrentUser,
+    session: AsyncSession = Depends(get_session),
+):
+    await service.ensure_visible(session, principal, event_id)
+    image = (await session.execute(
+        text("""SELECT mime_type, data FROM event_images
+                       WHERE id = :image_id AND event_id = :event_id"""),
+        {"image_id": image_id, "event_id": event_id},
+    )).first()
+    if image is None:
+        raise AppError(404, "NOT_FOUND", "Image not found")
+    return RawResponse(
+        bytes(image.data),
+        media_type=image.mime_type,
+        headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.get("/{event_id}/cover", include_in_schema=False)
+async def get_event_cover(
+    event_id: int,
+    principal: Principal = CurrentUser,
+    session: AsyncSession = Depends(get_session),
+):
+    await service.ensure_visible(session, principal, event_id)
+    image = (await session.execute(
+        text("""SELECT i.mime_type, i.data FROM events e
+                       JOIN event_images i ON i.id = e.cover_image_id
+                       WHERE e.id = :event_id AND i.event_id = e.id"""),
+        {"event_id": event_id},
+    )).first()
+    if image is None:
+        raise AppError(404, "NOT_FOUND", "Image not found")
+    return RawResponse(
+        bytes(image.data),
+        media_type=image.mime_type,
+        headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.delete(

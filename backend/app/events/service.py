@@ -18,10 +18,11 @@ from app.auth.service import Principal
 from app.core.db import plan_with_actual_values
 from app.core.errors import AppError
 from app.core.pagination import decode_cursor, encode_cursor, fingerprint
+from app.events.richtext import sanitize_description
 from app.schemas.events import EventCreate, EventPatch
 
 _EVENT_SELECT = """
-SELECT e.id, e.owner_id, e.title, e.description, e.category, e.venue,
+SELECT e.id, e.owner_id, e.title, e.description, e.cover_image_id, e.category, e.venue,
        e.sale_start_at, e.sale_end_at, e.status, e.version, e.published_at,
        e.created_at, e.updated_at,
        (SELECT count(*) FROM seats s WHERE s.event_id = e.id) AS seat_count,
@@ -55,6 +56,9 @@ _SORTS: dict[str, tuple[str, str]] = {
 
 def _row_to_dict(row) -> dict[str, Any]:
     d = dict(row._mapping)
+    d["cover_image_url"] = (
+        f"/api/v1/events/{d['id']}/cover" if d.get("cover_image_id") else None
+    )
     if isinstance(d["zones"], str):
         d["zones"] = json.loads(d["zones"])
     if isinstance(d.get("seat_stats"), str):
@@ -111,6 +115,10 @@ async def create_event(session: AsyncSession, principal: Principal, body: EventC
             },
         )
     ).scalar_one()
+    await session.execute(
+        text("UPDATE events SET description = :description WHERE id = :id"),
+        {"id": event_id, "description": sanitize_description(body.description, event_id)},
+    )
     await session.execute(
         text("INSERT INTO zones (event_id, zone_code, name, price) VALUES (:e, :c, :n, :p)"),
         [{"e": event_id, "c": z.zone_code, "n": z.name, "p": z.price} for z in body.zones],
@@ -235,6 +243,8 @@ async def update_event(
     _check_version(current.version, if_match)
 
     fields = body.model_dump(exclude_unset=True, exclude={"zones"})
+    if "description" in fields and fields["description"] is not None:
+        fields["description"] = sanitize_description(fields["description"], event_id)
     if body.zones is not None and current.status != "draft":
         raise AppError(
             409, "INVALID_STATE", "Zones are locked",
