@@ -172,11 +172,19 @@ async def upload_event_image(
     ).one()
     settings = get_settings()
     if usage.event_count >= settings.max_images_per_event:
-        raise AppError(413, "IMAGE_QUOTA_EXCEEDED", "Image quota exceeded",
-                       "This event has reached its image limit.")
+        raise AppError(
+            413,
+            "IMAGE_QUOTA_EXCEEDED",
+            "Image quota exceeded",
+            "This event has reached its image limit.",
+        )
     if usage.owner_bytes + len(data) > settings.max_image_storage_per_user_bytes:
-        raise AppError(413, "IMAGE_QUOTA_EXCEEDED", "Image quota exceeded",
-                       "The event owner has reached the image storage limit.")
+        raise AppError(
+            413,
+            "IMAGE_QUOTA_EXCEEDED",
+            "Image quota exceeded",
+            "The event owner has reached the image storage limit.",
+        )
     image_id = (
         await session.execute(
             text("""INSERT INTO event_images (event_id, mime_type, data)

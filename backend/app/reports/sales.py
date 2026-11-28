@@ -77,7 +77,8 @@ WHERE z.event_id = :e
 GROUP BY z.id ORDER BY z.zone_code
 """
 
-DETAIL_HEADERS = ["訂單編號", "下單時間（{tz}）", "付款時間（{tz}）", "買家 Email（管理員／主辦人）", "張數", "座位",
+DETAIL_HEADERS = ["訂單編號", "下單時間（{tz}）", "付款時間（{tz}）",
+                  "買家 Email（管理員／主辦人）", "張數", "座位",
                   "票價小計（元）", "服務費（元）", "總金額（元）"]  # fmt: skip
 
 

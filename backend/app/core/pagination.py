@@ -41,9 +41,7 @@ def encode_cursor(key: list[Any], fp: str) -> str:
     signature = hmac.new(
         get_settings().jwt_secret.encode(), payload.encode(), hashlib.sha256
     ).hexdigest()
-    raw = json.dumps(
-        {"k": key, "f": fp, "s": signature}, default=str, separators=(",", ":")
-    )
+    raw = json.dumps({"k": key, "f": fp, "s": signature}, default=str, separators=(",", ":"))
     return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
 

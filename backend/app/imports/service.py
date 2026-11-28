@@ -92,7 +92,9 @@ async def create_job(
     uploads: the unique (event_id, file_sha256) constraint decides."""
     event = await _event_for_import(session, principal, event_id)
     await session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(concat('import-storage:', :owner), 0))"),
+        text(
+            "SELECT pg_advisory_xact_lock(hashtextextended(concat('import-storage:', :owner), 0))"
+        ),
         {"owner": event.owner_id},
     )
     fmt = detect_format(filename, content_type, content[:64])
@@ -109,7 +111,9 @@ async def create_job(
     sha = hashlib.sha256(content).hexdigest()
     existing = (
         await session.execute(
-            text(f"SELECT {JOB_COLUMNS} FROM import_jobs WHERE event_id = :e AND file_sha256 = :sha"),
+            text(
+                f"SELECT {JOB_COLUMNS} FROM import_jobs WHERE event_id = :e AND file_sha256 = :sha"
+            ),
             {"e": event_id, "sha": sha},
         )
     ).first()
@@ -132,7 +136,8 @@ async def create_job(
             413,
             "IMPORT_STORAGE_QUOTA_EXCEEDED",
             "Import storage quota exceeded",
-            f"Pending and running import files are limited to {limit_bytes // (1024 * 1024)} MB per owner.",
+            f"Pending and running import files are limited to "
+            f"{limit_bytes // (1024 * 1024)} MB per owner.",
         )
     row = (
         await session.execute(
@@ -216,9 +221,7 @@ async def stream_errors_csv(job_id: int) -> AsyncIterator[str]:
         async for batch in result.partitions(1000):
             buf = io.StringIO()
             writer = csv.writer(buf, lineterminator="\n")
-            writer.writerows(
-                (r.row_number, _csv_safe(r.reason), _csv_safe(r.raw)) for r in batch
-            )
+            writer.writerows((r.row_number, _csv_safe(r.reason), _csv_safe(r.raw)) for r in batch)
             yield buf.getvalue()
 
 
