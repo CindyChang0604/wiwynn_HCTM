@@ -63,7 +63,9 @@ export function render(root) {
       tile("付款完成率（10 秒）", paid + failed ? pct(paid / (paid + failed)) : "—", `成功 ${paid}・失敗 ${failed}`));
     clear(instances, m.instances.map((i) => h("tr", {},
       h("td", { class: "mono" }, i.instance_id), h("td", {}, i.service),
-      h("td", {}, i.reporting ? badge("回報中", "paid") : badge(`${Math.round(i.silent_for_seconds)} 秒未回報`, "expired")),
+      h("td", {}, i.reporting ? badge("回報中", "paid")
+        : i.stopped ? badge("已正常停止", "ended")
+          : badge(`${Math.round(i.silent_for_seconds)} 秒未回報`, "expired")),
       h("td", { class: Math.abs(i.clock_skew_seconds) > 5 ? "warn num" : "num" }, `${i.clock_skew_seconds} 秒`))));
   }
 

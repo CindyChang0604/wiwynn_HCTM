@@ -86,6 +86,25 @@ async def test_silent_process_and_clock_skew_are_per_instance(db):
     assert skew["dedupe_key"] == "clock_skew:api-slow" and skew["details"]["skew_seconds"] >= 19
 
 
+async def test_a_gracefully_stopped_process_is_not_reported_silent(db):
+    """A deploy or scale-down is not an outage: its last report says "stopped".
+    A crash (kill -9) never sends that report and is still caught."""
+    await put_rows(db, "api-old", seconds=[61, 60])
+    await put_rows(db, "api-old", seconds=[59], counters={"stopped": 1})
+    await put_rows(db, "api-crashed", seconds=[61, 60, 59])
+    (silent,) = fired(await round_(), "instance_silent")
+    assert silent["dedupe_key"] == "instance_silent:api-crashed"
+
+
+async def test_a_restarted_process_with_the_same_id_is_watched_again(db):
+    # docker restart keeps the hostname: an older "stopped" row must not hide
+    # a later silence of the restarted process
+    await put_rows(db, "api-1", seconds=[90], counters={"stopped": 1})
+    await put_rows(db, "api-1", seconds=[60, 59])
+    (silent,) = fired(await round_(), "instance_silent")
+    assert silent["dedupe_key"] == "instance_silent:api-1"
+
+
 async def test_outbox_backlog_means_viewers_see_stale_seats(db):
     await db.execute("""INSERT INTO outbox (event_id, seq, topic, payload, created_at)
                         VALUES (1, 1, 'seats', '{}', now() - interval '30 s')""")

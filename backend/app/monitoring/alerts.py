@@ -190,6 +190,7 @@ async def _processes(session: AsyncSession) -> list[Finding]:
         await session.execute(
             text("""SELECT instance_id, service,
                            extract(epoch FROM now() - max(db_received_at)) AS silent_for,
+                           (array_agg(counters ? 'stopped' ORDER BY ts DESC))[1] AS stopped,
                            min(extract(epoch FROM db_received_at - ts)) FILTER (
                              WHERE db_received_at > now() - interval '30 seconds') - 1 AS skew,
                            max((counters->>'logs_dropped')::int) FILTER (
@@ -206,6 +207,10 @@ async def _processes(session: AsyncSession) -> list[Finding]:
     for r in rows:
         name = f"{r.service} {r.instance_id}"
         silent = float(r.silent_for)
+        if r.stopped:
+            # Its last report said it was shutting down (deploy, scale-down,
+            # restart): silence is expected. A crash never sends that report.
+            continue
         if silent > SILENT_AFTER_SECONDS:
             out.append(Finding("instance_silent", "critical",
                                f"{name} has not reported for {silent:.0f}s",

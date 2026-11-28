@@ -162,6 +162,40 @@ async def test_dropped_log_lines_are_visible_as_a_metric(installed, monkeypatch)
     assert json.loads(rows[-1]["counters"])["logs_dropped"] >= 1
 
 
+def test_routine_access_lines_beyond_the_budget_are_counted_not_stored(monkeypatch):
+    """Peak-load sampling (LOADTEST.md §8.14): fast successful requests over the
+    per-second budget are skipped; anything worth investigating never is."""
+    import json
+    import time
+
+    stored = []
+    monkeypatch.setattr(runtime.logs(), "add", lambda row: stored.append(row) or True)
+    handler = runtime.DatabaseLogHandler("api")
+    handler.routine_per_second = 3
+    now = time.time()
+
+    def access(status=200, ms=5.0, level=logging.INFO, created=now):
+        rec = logging.LogRecord("access", level, __file__, 1, "request", None, None)
+        rec.created = created
+        rec.extra_fields = {"method": "GET", "path": "/x", "status": status, "duration_ms": ms}
+        handler.emit(rec)
+
+    for _ in range(5):
+        access()  # 3 stored, 2 sampled out
+    access(status=409)  # expected refusal: still stored
+    access(status=503)
+    access(ms=1500.0)  # slow: stored
+    access(level=logging.WARNING)
+    app_line = logging.LogRecord("orders", logging.INFO, __file__, 1, "seat held", None, None)
+    handler.emit(app_line)  # not an access line: always stored
+    assert len(stored) == 3 + 5
+    access(created=now + 1)  # a new second, a new budget
+    assert len(stored) == 9
+    m = runtime.metrics()
+    m.clock = lambda: time.time() + 3
+    assert sum(json.loads(r["counters"]).get("logs_sampled_out", 0) for r in m.collect()) == 2
+
+
 def test_writer_module_has_no_blocking_calls():
     """add() must stay synchronous and O(1): it runs inside request handling."""
     import inspect

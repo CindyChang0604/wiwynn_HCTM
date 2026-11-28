@@ -13,6 +13,11 @@ class Settings(BaseSettings):
     app_env: str = "production"
     instance_id: str = socket.gethostname()
     log_level: str = "INFO"
+    # Routine access-log lines (fast, successful requests) written to the
+    # database per second per process; the rest are counted, not stored.
+    # Warnings, errors, 4xx/5xx and slow requests are always stored, and
+    # stdout (docker logs) always has every line. 0 = no limit.
+    log_db_routine_per_second: int = 200
 
     # --- Infrastructure ---
     database_url: str = "postgresql+asyncpg://hctm:hctm@postgres:5432/hctm"

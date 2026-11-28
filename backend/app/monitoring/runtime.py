@@ -26,6 +26,7 @@ LOG_COLUMNS = (
 )  # fmt: skip
 # Loggers whose records are not worth a database row.
 _SKIP_LOGGERS = ("batch", "metrics", "sqlalchemy", "asyncio")
+SLOW_REQUEST_MS = 1000  # always store access lines at least this slow
 
 _metrics: MetricsCollector | None = None
 _logs: BatchWriter | None = None
@@ -71,6 +72,27 @@ class DatabaseLogHandler(logging.Handler):
         super().__init__(level=logging.INFO)
         self.service = service
         self.instance = get_settings().instance_id
+        self.routine_per_second = get_settings().log_db_routine_per_second
+        self._second = 0
+        self._routine_this_second = 0
+
+    def _over_budget(self, record: logging.LogRecord, f: dict) -> bool:
+        """Peak-load sampling: a routine access line (fast 2xx/3xx) beyond the
+        per-second budget is not stored. Everything worth investigating is:
+        warnings and errors, 4xx/5xx, slow requests, every application log
+        line. Under load test A, writing every access line was 4-5 % of all
+        database time (LOADTEST.md §8.14)."""
+        if not self.routine_per_second or record.name != "access":
+            return False
+        if record.levelno >= logging.WARNING or (f.get("status") or 0) >= 400:
+            return False
+        if (f.get("duration_ms") or 0) >= SLOW_REQUEST_MS:
+            return False
+        sec = int(record.created)
+        if sec != self._second:
+            self._second, self._routine_this_second = sec, 0
+        self._routine_this_second += 1
+        return self._routine_this_second > self.routine_per_second
 
     def emit(self, record: logging.LogRecord) -> None:
         if record.name.startswith(_SKIP_LOGGERS):
@@ -78,6 +100,9 @@ class DatabaseLogHandler(logging.Handler):
         try:
             f = getattr(record, "extra_fields", None) or {}
             if f.get("route") in EXCLUDED_ROUTES:
+                return
+            if self._over_budget(record, f):
+                metrics().incr("logs_sampled_out")
                 return
             rest = {k: v for k, v in f.items()
                     if k not in ("method", "path", "status", "duration_ms", "user_id")}  # fmt: skip
@@ -119,6 +144,7 @@ async def run(stop: asyncio.Event) -> None:
             await metrics().flush()
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=1.0)
+        metrics().mark_stopping()  # graceful: the last row says "stopped"
         await metrics().flush()
 
     await asyncio.gather(metrics_loop(), logs().run(stop))

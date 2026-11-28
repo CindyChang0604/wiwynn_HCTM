@@ -61,6 +61,7 @@ async def instances(session: AsyncSession) -> list[dict]:
         await session.execute(
             text("""SELECT instance_id, service, max(ts) AS last_ts,
                            extract(epoch FROM now() - max(db_received_at)) AS silent_for,
+                           (array_agg(counters ? 'stopped' ORDER BY ts DESC))[1] AS stopped,
                            min(extract(epoch FROM db_received_at - ts)) - 1 AS skew
                     FROM metrics_per_second
                     WHERE db_received_at > now() - make_interval(secs => :lookback)
@@ -72,6 +73,7 @@ async def instances(session: AsyncSession) -> list[dict]:
         {"instance_id": r.instance_id, "service": r.service, "last_ts": r.last_ts,
          "silent_for_seconds": round(float(r.silent_for), 1),
          "reporting": float(r.silent_for) <= REPORTING_WITHIN_SECONDS,
+         "stopped": bool(r.stopped),  # shut down gracefully; not an outage
          "clock_skew_seconds": round(float(r.skew), 1)}
         for r in rows
     ]  # fmt: skip

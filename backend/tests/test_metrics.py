@@ -88,6 +88,20 @@ def test_idle_seconds_still_produce_a_row():
     assert len({r["ts"] for r in rows}) == 4
 
 
+def test_a_graceful_stop_flags_the_last_row_including_the_second_in_progress():
+    clock = FakeClock(1_800_000_000.4)
+    m = MetricsCollector("api-1", clock)
+    m.collect()
+    clock.t += 2  # mid-second 1_800_000_002
+    m.observe_request("GET", "/api/v1/events", 200, 0.01)
+    m.mark_stopping()
+    rows = m.collect()
+    # ...000 and ...001 completed, plus ...002 in progress (it has the request)
+    assert [r["ts"].timestamp() for r in rows] == [1_800_000_000, 1_800_000_001, 1_800_000_002]
+    assert rows[-1]["requests"] == 1
+    assert [json.loads(r["counters"]).get("stopped") for r in rows] == [None, None, 1]
+
+
 def test_gauges_are_sampled_into_every_row():
     clock = FakeClock()
     m = MetricsCollector("api-1", clock)

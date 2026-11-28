@@ -63,6 +63,14 @@ class MetricsCollector:
         self._last_emitted: int | None = None
         self._gauges: dict[str, Callable[[], int]] = {}
         self.rows_dropped = 0
+        self._stopping = False
+
+    def mark_stopping(self) -> None:
+        """Graceful shutdown: the next collect() also emits the current second
+        and flags the last row ``"stopped": 1``, so monitoring can tell a
+        replaced or scaled-down process from a crashed one (a crash, e.g.
+        ``kill -9``, never writes this row and still raises instance_silent)."""
+        self._stopping = True
 
     # ------------------------------------------------------------ recording
     def _bucket(self) -> _Bucket:
@@ -97,6 +105,8 @@ class MetricsCollector:
     def collect(self) -> list[dict]:
         """Rows for every completed second not yet emitted (zero rows for idle ones)."""
         current = math.floor(self.clock())
+        if self._stopping:
+            current += 1  # include the second in progress: nothing comes after it
         done = sorted(s for s in self._buckets if s < current)
         start = current - 1 if self._last_emitted is None else self._last_emitted + 1
         start = max(start, current - MAX_IDLE_BACKFILL)
@@ -118,6 +128,11 @@ class MetricsCollector:
             })  # fmt: skip
         if seconds:
             self._last_emitted = max(seconds[-1], self._last_emitted or seconds[-1])
+        if self._stopping and rows:
+            # The second in progress is never emitted before, so a stopping
+            # collect always has at least that row; flag the last one.
+            last = json.loads(rows[-1]["counters"])
+            rows[-1]["counters"] = json.dumps({**last, "stopped": 1})
         return rows
 
     def _sample_gauges(self) -> dict[str, int]:
