@@ -27,9 +27,12 @@ export function render(root) {
       { key: "p50_ms", label: "p50", color: "#16a34a" },
       { key: "p95_ms", label: "p95", color: "#d97706" },
       { key: "p99_ms", label: "p99", color: "#dc2626" }] }),
+    // 503 SERVICE_BUSY = load shed on purpose (too many users), drawn apart
+    // from real 5xx faults so "overloaded" never looks like "broken".
     err: mk("錯誤率", { format: pct, series: [
       { key: "error_rate", label: "4xx+5xx", color: "#d97706" },
-      { key: "error_5xx_rate", label: "5xx", color: "#dc2626" }] }),
+      { key: "fault_rate", label: "5xx 故障", color: "#dc2626" },
+      { key: "busy_rate", label: "503 過載拒絕", color: "#7c3aed" }] }),
     conn: mk("即時連線數（WebSocket）", { series: [{ key: "ws_connections", label: "連線", color: "#7c3aed" }] }),
     biz: mk("業務：每秒下單與付款", { series: [
       { key: "orders", label: "下單成功", color: "#2563eb" },
@@ -38,9 +41,15 @@ export function render(root) {
       { key: "conflicts", label: "座位衝突", color: "#a3a8ae" }] }),
   };
 
+  const busyOf = (c) => c["error:SERVICE_BUSY"] || 0;
+  const rates = (requests, e5, c) => requests
+    ? { fault: Math.max(e5 - busyOf(c), 0) / requests, busy: busyOf(c) / requests }
+    : { fault: 0, busy: 0 };
+
   function derive(p) {
     const c = p.counters || {};
-    return { ...p,
+    const r = rates(p.requests, p.errors_5xx, c);
+    return { ...p, fault_rate: r.fault, busy_rate: r.busy,
       orders: c.orders_created || 0,
       paid: (c.payment_paid || 0) + (c.reconcile_paid || 0),
       payfail: (c.payment_failed || 0) + (c.reconcile_failed || 0),
@@ -57,10 +66,15 @@ export function render(root) {
     clear(tiles,
       tile("RPS（10 秒平均）", fmtNum(s.rps)),
       tile("p99", s.p99_ms == null ? "—" : ms(s.p99_ms), `p50 ${s.p50_ms == null ? "—" : ms(s.p50_ms)}・p95 ${s.p95_ms == null ? "—" : ms(s.p95_ms)}`),
-      tile("錯誤率", pct(s.error_rate), `5xx ${pct(s.error_5xx_rate)}`),
+      tile("錯誤率", pct(s.error_rate), (() => {
+        const busy = s.requests ? busyOf(c) / s.requests : 0;
+        return `5xx 故障 ${pct(Math.max(s.error_5xx_rate - busy, 0))}・503 過載 ${pct(busy)}`;
+      })()),
       tile("即時連線", fmtNum(s.ws_connections)),
       tile("下單成功（10 秒）", fmtNum(c.orders_created || 0)),
-      tile("付款完成率（10 秒）", paid + failed ? pct(paid / (paid + failed)) : "—", `成功 ${paid}・失敗 ${failed}`));
+      tile("付款完成率（10 秒）", paid + failed ? pct(paid / (paid + failed)) : "—", `成功 ${paid}・失敗 ${failed}`),
+      tile("待退款", fmtNum(m.pending_refunds ?? 0), "付款成功但保留已過期，需人工退款",
+        m.pending_refunds ? "warn" : null));
     clear(instances, m.instances.map((i) => h("tr", {},
       h("td", { class: "mono" }, i.instance_id), h("td", {}, i.service),
       h("td", {}, i.reporting ? badge("回報中", "paid")
@@ -69,8 +83,8 @@ export function render(root) {
       h("td", { class: Math.abs(i.clock_skew_seconds) > 5 ? "warn num" : "num" }, `${i.clock_skew_seconds} 秒`))));
   }
 
-  function tile(label, value, sub) {
-    return h("div", { class: "tile" }, h("div", { class: "muted small" }, label),
+  function tile(label, value, sub, tone) {
+    return h("div", { class: tone ? `tile ${tone}` : "tile" }, h("div", { class: "muted small" }, label),
       h("div", { class: "tile-value" }, value), sub ? h("div", { class: "muted small" }, sub) : null);
   }
 

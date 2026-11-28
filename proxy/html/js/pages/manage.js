@@ -12,6 +12,17 @@ export function render(root, params, view) {
   return form(root, view === "edit" ? Number(params.id) : null);
 }
 
+const n = (v) => Number(v || 0).toLocaleString("zh-TW");
+
+// Sold / total as a thin bar plus the figures; held seats are not sold yet.
+function soldCell(sold, total) {
+  const pct = total ? Math.round((sold / total) * 100) : 0;
+  return h("div", { class: "sell" },
+    h("div", { class: "sell-bar", role: "img", "aria-label": `已售 ${pct}%` },
+      h("span", { style: { width: `${pct}%` } })),
+    h("span", { class: "small muted" }, total ? `${n(sold)} / ${n(total)}・${pct}%` : "尚無座位"));
+}
+
 async function list(root) {
   const table = h("tbody");
   const more = h("button", { onclick: () => load(false) }, "載入更多");
@@ -23,16 +34,20 @@ async function list(root) {
     if (reset) { cursor = null; clear(table); }
     try {
       const page = await get(`/api/v1/events${qs({ mine: mineOnly || null, sort: "-created_at",
-        limit: 20, cursor })}`);
+        seat_stats: true, limit: 20, cursor })}`);
       for (const e of page.items) {
+        const st = e.seat_stats || { available: 0, held: 0, sold: 0 };
         table.append(h("tr", {},
           h("td", {}, h("a", { href: `#/manage/${e.id}` }, e.title)),
           h("td", {}, badge(statusText(e.status), e.status)),
-          h("td", { class: "num" }, e.seat_count),
+          h("td", { class: "num" }, n(e.seat_count)),
+          h("td", { class: "num" }, n(st.available)),
+          h("td", { class: "num" }, n(st.held)),
+          h("td", {}, soldCell(st.sold, e.seat_count)),
           h("td", {}, fmtTime(e.sale_start_at)),
           h("td", {}, h("a", { href: `#/events/${e.id}` }, "座位圖"))));
       }
-      if (!table.children.length) table.append(h("tr", {}, h("td", { colspan: 5, class: "muted" }, "還沒有活動")));
+      if (!table.children.length) table.append(h("tr", {}, h("td", { colspan: 8, class: "muted" }, "還沒有活動")));
       cursor = page.next_cursor;
       more.hidden = !page.has_more;
     } catch (e) { clear(msg, errorBox(e)); }
@@ -43,7 +58,8 @@ async function list(root) {
       h("a", { class: "button primary", href: "#/manage/new" }, "＋ 建立活動")),
     msg,
     h("div", { class: "table-wrap" }, h("table", { class: "table" }, h("thead", {}, h("tr", {},
-      ["活動", "狀態", "座位數", "開賣時間", ""].map((t) => h("th", {}, t)))), table)),
+      ["活動", "狀態", "座位數", "可售", "保留中", "售出進度", "開賣時間", ""]
+        .map((t) => h("th", {}, t)))), table)),
     h("div", { class: "center" }, more));
   await load(true);
 }

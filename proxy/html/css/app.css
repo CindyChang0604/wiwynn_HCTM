@@ -57,6 +57,15 @@ body.backoffice .topbar::before { content: "管理後台"; order: -1; flex: 1 0 
   background: var(--ink); color: #fff; font-size: .75rem; font-weight: 700; letter-spacing: .08em; }
 #whoami { display: flex; gap: 1rem; align-items: center; font-size: .875rem; }
 #whoami a { text-decoration: none; font-weight: 500; }
+.account { display: flex; align-items: center; gap: .6rem; min-width: 0; }
+.avatar { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  background: var(--ink); color: #fff; font-family: var(--num); font-weight: 700; font-size: 1.05rem; line-height: 1; }
+.account-text { display: grid; min-width: 0; line-height: 1.25; }
+.account-email { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-role { font-size: .75rem; color: var(--muted); }
+button.logout { gap: .35rem; color: var(--ink); }
+button.logout:hover { background: var(--ink); color: #fff; }
+.logout-icon { display: inline-flex; }
 main { max-width: 1320px; margin: 0 auto; padding: 1.5rem max(3vw, 16px) 4rem; outline: none; }
 main > .band:first-child, main > div:first-child > .band:first-child { margin-top: -1.5rem; }
 
@@ -300,6 +309,10 @@ details summary { cursor: pointer; min-height: 32px; }
 .countdown { font-family: var(--num); font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .import-live { font-size: .9rem; }
 progress { width: 100%; height: 12px; accent-color: var(--ink); }
+/* sold-through in the management list (pages/manage.js) */
+.sell { display: grid; gap: .2rem; min-width: 9rem; }
+.sell-bar { height: 8px; background: var(--soft); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.sell-bar > span { display: block; height: 100%; background: var(--ok); }
 
 /* --- order page: seats as ticket stubs */
 .ticket { display: flex; border: var(--frame); border-radius: 6px; margin-bottom: .75rem; overflow: hidden; }
@@ -312,9 +325,11 @@ progress { width: 100%; height: 12px; accent-color: var(--ink); }
 
 /* --- monitoring (admin) */
 /* six figures: one row edge to edge on a desktop, 3 + 3 when narrower, 2 a row on a phone */
-.tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .9rem; margin-bottom: 1.25rem; }
+.tiles { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .9rem; margin-bottom: 1.25rem; }
 @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .tile { background: var(--paper); border: var(--frame); border-radius: 6px; padding: .7rem .9rem; }
+.tile.warn { border-color: var(--warn); background: #FFF7E6; }
+.tile.warn .tile-value { color: var(--warn); }
 .tile-value { font-family: var(--num); font-size: 2rem; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; }
 /* two charts a row on a desktop; an odd last chart takes the whole row */
 .layout-monitor > * { min-width: 0; }
@@ -355,7 +370,10 @@ progress { width: 100%; height: 12px; accent-color: var(--ink); }
   .topbar { position: static; gap: 0 1rem; padding: .35rem 16px 0; min-height: 0; }
   .brand { font-size: 1.45rem; }
   #whoami { flex: 1 1 0; justify-content: flex-end; min-width: 0; gap: .5rem; }
-  #whoami > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .account-role { display: none; }
+  .avatar { width: 28px; height: 28px; font-size: .95rem; }
+  button.logout { width: 32px; padding: 0; }
+  .logout-label { display: none; }
   #nav { order: 3; flex: 1 0 100%; flex-wrap: nowrap; gap: 1.25rem; overflow-x: auto; scrollbar-width: none;
     margin: 0 -16px; padding: 0 16px; }
   #nav::-webkit-scrollbar { display: none; }

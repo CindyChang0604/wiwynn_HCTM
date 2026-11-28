@@ -58,14 +58,24 @@ function renderNav() {
   document.body.classList.toggle("backoffice", /^\/(manage|admin)(\/|$)/.test(path));
   const who = document.getElementById("whoami");
   if (auth.user) {
-    clear(who, h("span", { class: "muted" }, `${auth.user.email}（${roleName(r)}）`), " ",
-      h("button", { class: "link", onclick: logout }, "登出"));
+    const icon = h("span", { class: "logout-icon", "aria-hidden": "true" });
+    icon.innerHTML = LOGOUT_ICON;
+    clear(who,
+      h("span", { class: "account", title: `${auth.user.email}（${roleName(r)}）` },
+        h("span", { class: "avatar", "aria-hidden": "true" }, (auth.user.email[0] || "?").toUpperCase()),
+        h("span", { class: "account-text" },
+          h("span", { class: "account-email" }, auth.user.email),
+          h("span", { class: "account-role" }, roleName(r)))),
+      h("button", { type: "button", class: "small logout", onclick: logout, "aria-label": "登出" },
+        icon, h("span", { class: "logout-label" }, "登出")));
   } else {
     clear(who, h("a", { href: "#/login" }, "登入"), " ", h("a", { href: "#/register" }, "註冊"));
   }
 }
 
 export const roleName = (r) => ({ admin: "管理者", user: "使用者", viewer: "檢視者" })[r] || r;
+
+const LOGOUT_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>';
 
 async function logout() {
   try { await post("/api/v1/auth/logout"); } catch { /* already invalid */ }
