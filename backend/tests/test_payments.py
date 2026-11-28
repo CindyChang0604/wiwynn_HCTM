@@ -1,9 +1,12 @@
 """Mock payment flow, signed callbacks and hold expiry (F3-05, F3-06, DQ-1.2, DQ-2.3, DQ-2.4)."""
 
 import asyncio
+import time
 
 import pytest
 
+from app.core.config import get_settings
+from app.core.db import dispose_engine
 from app.core.errors import AppError
 from app.orders import service
 from app.payments import provider
@@ -308,3 +311,80 @@ async def test_payment_and_expiry_racing_agree_on_one_outcome(client, held, db):
         assert status == "paid" and seats == ["sold", "sold"] and results[1] == 0
     else:
         assert outcome == "refund" and status == "expired" and seats == ["available", "available"]
+
+
+# ------------------------------------------------ long poll for the result
+# GET /orders/{id}?wait=N (LOADTEST.md §8.14): the checkout page asks once and
+# is answered as soon as the callback is applied, on any replica, instead of
+# polling every half second.
+@pytest.fixture
+async def stop_hub(app):
+    yield
+    hub = getattr(app.state, "hub", None)
+    if hub is not None:
+        await hub.stop()
+
+
+async def _wait(client, held, seconds):
+    return await client.get(
+        f"/api/v1/orders/{held['order']['id']}", params={"wait": seconds}, headers=held["h"]
+    )
+
+
+async def test_answers_as_soon_as_the_callback_is_applied(client, held, stop_hub):
+    async def pay_later():
+        await asyncio.sleep(0.3)
+        await callback(client, held["payment"]["payment_id"], held["order"]["id"],
+                       "succeeded", 2100)  # fmt: skip
+
+    t0 = time.monotonic()
+    r, _ = await asyncio.gather(_wait(client, held, 8), pay_later())
+    assert r.status_code == 200 and r.json()["status"] == "paid"
+    assert time.monotonic() - t0 < 3  # woke up, did not sit out the 8 s
+
+
+async def test_a_declined_payment_also_wakes_the_wait(client, held, stop_hub):
+    async def decline_later():
+        await asyncio.sleep(0.3)
+        await callback(client, held["payment"]["payment_id"], held["order"]["id"],
+                       "failed", 2100)  # fmt: skip
+
+    r, _ = await asyncio.gather(_wait(client, held, 8), decline_later())
+    body = r.json()
+    assert body["status"] == "pending_payment" and body["payments"][0]["status"] == "failed"
+
+
+async def test_without_a_result_it_answers_after_the_timeout(client, held, stop_hub):
+    t0 = time.monotonic()
+    r = await _wait(client, held, 0.5)
+    assert r.json()["status"] == "pending_payment"
+    assert 0.4 < time.monotonic() - t0 < 3
+
+
+async def test_nothing_to_wait_for_answers_at_once(client, held, stop_hub):
+    await callback(client, held["payment"]["payment_id"], held["order"]["id"], "succeeded", 2100)
+    t0 = time.monotonic()
+    r = await _wait(client, held, 8)
+    assert r.json()["status"] == "paid" and time.monotonic() - t0 < 2
+
+
+async def test_wait_is_capped(client, held, stop_hub):
+    assert (await _wait(client, held, 60)).status_code == 422
+
+
+async def test_waiting_holds_no_database_connection(client, held, stop_hub, monkeypatch):
+    """With ONE pooled connection, a waiting request must not block others."""
+    s = get_settings()
+    await dispose_engine()
+    monkeypatch.setattr(s, "db_null_pool", False)
+    monkeypatch.setattr(s, "db_pool_size", 1)
+    monkeypatch.setattr(s, "db_max_overflow", 0)
+    monkeypatch.setattr(s, "db_pool_timeout_seconds", 2.0)
+    try:
+        waiting = asyncio.create_task(_wait(client, held, 3))
+        await asyncio.sleep(0.3)
+        other = await client.get("/api/v1/events", headers=held["h"])
+        assert other.status_code == 200  # got the one connection while the other waits
+        assert (await waiting).status_code == 200
+    finally:
+        await dispose_engine()

@@ -15,8 +15,8 @@ closed loop until the time is up:
    * 15 % pay, the provider declines; half of those retry and succeed, the
      other half give up (the hold then expires)
    * 15 % walk away without paying (the hold expires)
-   After starting a payment the VU polls ``GET /orders/{id}`` every 0.5 s until
-   the callback has been applied, like the checkout page does.
+   After starting a payment the VU waits for the result with a long poll
+   (``GET /orders/{id}?wait=10``), like the checkout page does.
 4. A buyer who owns the per-user maximum (4 tickets) stops.
 
 Expected refusals (409 seat taken / sold out / limit reached / hold expired)
@@ -90,11 +90,14 @@ def _order_body(fx: dict, rnd: random.Random, quantity: int) -> dict:
 
 
 async def _wait_for_callback(s: Session, token: str, order_id: int, payment_id: str) -> str:
-    """Poll the order until the payment's result is applied. Returns its status."""
-    for _ in range(40):  # 20 s at most
-        await asyncio.sleep(0.5)
-        status, data = await s.call("poll", "GET", f"/api/v1/orders/{order_id}", token)
+    """Wait for the payment's result like the checkout page: a long poll that
+    the server answers as soon as the callback is applied (or after 10 s).
+    Returns the order or payment status."""
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        status, data = await s.call("poll", "GET", f"/api/v1/orders/{order_id}?wait=10", token)
         if status != 200 or data is None:
+            await asyncio.sleep(0.5)  # error: back off a little, then ask again
             continue
         pay = next((p for p in data["payments"] if p["payment_id"] == payment_id), None)
         if data["status"] != "pending_payment" or (pay and pay["status"] != "pending"):

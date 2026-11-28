@@ -33,6 +33,9 @@ log = logging.getLogger("realtime")
 EVENT_PATTERN = "hctm:event:*"
 AUTH_CHANNEL = "hctm:auth"
 ALERT_CHANNEL = "hctm:alerts"  # app/monitoring/alerts.py publishes here
+# A payment result was applied to this order (payload: the order id); wakes
+# GET /orders/{id}?wait=... on every replica (app/api/routers/orders.py).
+ORDER_CHANNEL = "hctm:orders"
 _EVENT_PREFIX = len("hctm:event:")
 
 # WebSocket close codes (4000-4999 are application defined).
@@ -101,6 +104,7 @@ class Hub:
         self._ready = asyncio.Event()
         self.reconnects = 0
         self._alert_listeners: set[asyncio.Queue] = set()
+        self._order_waiters: dict[int, set[asyncio.Event]] = {}
 
     # ------------------------------------------------------------ lifecycle
     async def start(self) -> None:
@@ -118,6 +122,31 @@ class Hub:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._reader
             self._reader = None
+
+    # ------------------------------------------------------- order waiters
+    @contextlib.contextmanager
+    def watch_order(self, order_id: int):
+        """Yield an Event set when a payment result for ``order_id`` is applied
+        anywhere. Register BEFORE reading the order, so a result applied
+        between the read and the wait is not missed."""
+        ev = asyncio.Event()
+        self._order_waiters.setdefault(order_id, set()).add(ev)
+        try:
+            yield ev
+        finally:
+            waiters = self._order_waiters.get(order_id)
+            if waiters is not None:
+                waiters.discard(ev)
+                if not waiters:
+                    del self._order_waiters[order_id]
+
+    def _wake_order(self, data: str) -> None:
+        try:
+            order_id = int(data)
+        except ValueError:
+            return
+        for ev in self._order_waiters.get(order_id, ()):
+            ev.set()
 
     # ---------------------------------------------------------- connections
     def register(self, conn: Connection) -> None:
@@ -170,10 +199,13 @@ class Hub:
             pubsub = (self._redis or get_redis()).pubsub()
             try:
                 await pubsub.psubscribe(EVENT_PATTERN)
-                await pubsub.subscribe(AUTH_CHANNEL, ALERT_CHANNEL)
+                await pubsub.subscribe(AUTH_CHANNEL, ALERT_CHANNEL, ORDER_CHANNEL)
                 if self._ready.is_set():  # this is a reconnect: messages were lost
                     self.reconnects += 1
                     self._resync_all("stream_interrupted")
+                    for waiters in self._order_waiters.values():  # re-read, don't wait
+                        for ev in waiters:
+                            ev.set()
                 self._ready.set()
                 backoff = 0.2
                 while True:
@@ -193,6 +225,9 @@ class Hub:
     def _dispatch(self, chan: str, data: str) -> None:
         if chan == AUTH_CHANNEL:
             self._on_credentials_changed(json.loads(data))
+            return
+        if chan == ORDER_CHANNEL:
+            self._wake_order(data)
             return
         if chan == ALERT_CHANNEL:
             for q in list(self._alert_listeners):

@@ -1,5 +1,7 @@
 """Orders: place (with seat hold), list, view, cancel, pay; provider callback (F3)."""
 
+import asyncio
+import contextlib
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Header, Query, Request
@@ -7,6 +9,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.routers.realtime import get_hub
 from app.auth.deps import CanCreate
 from app.auth.service import Principal
 from app.core.db import get_session
@@ -19,11 +22,13 @@ from app.core.pagination import (
     encode_cursor,
     fingerprint,
 )
+from app.core.redis import get_redis
 from app.monitoring import runtime
 from app.orders import idempotency, service
 from app.orders.idempotency import Replay
 from app.payments import provider
 from app.payments.service import start_payment
+from app.realtime.hub import ORDER_CHANNEL
 from app.schemas.orders import (
     OrderCreate,
     OrderOut,
@@ -32,6 +37,8 @@ from app.schemas.orders import (
     PaymentCreate,
     PaymentStarted,
 )
+
+MAX_WAIT_SECONDS = 10
 
 router = APIRouter(tags=["orders"])
 
@@ -156,12 +163,40 @@ async def list_orders(
     return Page[OrderOut](items=items, next_cursor=next_cursor, has_more=has_more)
 
 
+def _awaiting_result(order: dict) -> bool:
+    return order["status"] == "pending_payment" and any(
+        p["status"] == "pending" for p in order["payments"]
+    )
+
+
 @router.get("/orders/{order_id}", response_model=OrderOut, summary="Order detail and status")
 async def get_order(
     order_id: int,
+    request: Request,
+    wait: float = Query(
+        0,
+        ge=0,
+        le=MAX_WAIT_SECONDS,
+        description="Long poll: if a payment is still pending, answer as soon as its "
+        "result is applied, or after this many seconds, whichever comes first.",
+    ),  # fmt: skip
     principal: Principal = CanCreate,
     session: AsyncSession = Depends(get_session),
 ):
+    """With `wait`, the checkout page needs one request per payment instead of
+    polling every half second (LOADTEST.md §8.14). The request holds no database
+    connection while it waits."""
+    if not wait:
+        return await service.get_order(session, principal, order_id)
+    hub = get_hub(request)
+    await hub.start()
+    with hub.watch_order(order_id) as changed:  # before the read: no missed wake-up
+        order = await service.get_order(session, principal, order_id)
+        if not _awaiting_result(order):
+            return order
+        await session.commit()  # hand the connection back while waiting
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(changed.wait(), timeout=wait)
     return await service.get_order(session, principal, order_id)
 
 
@@ -194,8 +229,8 @@ async def pay_order(
     principal: Principal = CanCreate,
     session: AsyncSession = Depends(get_session),
 ):
-    """The result arrives later through the provider's callback; poll
-    `GET /orders/{id}` (or watch the seat map) for `paid`. A failed payment
+    """The result arrives later through the provider's callback; ask
+    `GET /orders/{id}?wait=10` (answers as soon as it is applied) for `paid`. A failed payment
     leaves the order unpaid, so the buyer can try again before the hold expires."""
     return await start_payment(session, principal, order_id, body.outcome if body else None)
 
@@ -219,4 +254,9 @@ async def payment_callback(
         session, cb.payment_id, cb.order_id, cb.status == "succeeded", cb.amount
     )
     runtime.incr(f"payment_{outcome}")  # paid / failed / duplicate / refund
+    if outcome != "duplicate":
+        # Committed: wake GET /orders/{id}?wait=... on every replica. Best
+        # effort: a missed wake-up only means that request waits its timeout.
+        with contextlib.suppress(Exception):
+            await get_redis().publish(ORDER_CHANNEL, str(cb.order_id))
     return {"result": outcome}

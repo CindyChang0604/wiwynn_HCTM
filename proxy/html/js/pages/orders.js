@@ -54,7 +54,8 @@ export async function list(root, scope, title = "我的訂單") {
 async function detail(root, orderId) {
   let order;
   let timer = 0;
-  let polling = 0;
+  let polling = false;
+  let closed = false;
   let event = null; // for its title, venue and zone names
   const msg = h("div");
   const zoneName = (code) => event?.zones.find((z) => z.zone_code === code)?.name || `${code} 區`;
@@ -158,30 +159,38 @@ async function detail(root, orderId) {
     if (waiting && !polling) poll();
   }
 
-  // The result arrives by the provider's callback; poll until it is in.
-  function poll() {
+  // The result arrives by the provider's callback. Long poll: the server
+  // answers as soon as it is applied (or after 10 s), so one request usually
+  // replaces several polls (LOADTEST.md §8.14).
+  async function poll() {
     if (polling) return;
-    let left = 60;
-    polling = setInterval(async () => {
-      left -= 1;
-      try {
-        const before = order.payments[order.payments.length - 1]?.status;
-        await refresh();
+    polling = true;
+    const before = order.payments[order.payments.length - 1]?.status;
+    const giveUpAt = Date.now() + 60_000;
+    try {
+      while (!closed && Date.now() < giveUpAt) {
+        try {
+          order = await get(`/api/v1/orders/${orderId}?wait=10`);
+        } catch {
+          await new Promise((r) => setTimeout(r, 1000)); // network hiccup: try again
+          continue;
+        }
         const now = order.payments[order.payments.length - 1]?.status;
-        if (order.status !== "pending_payment" || now !== "pending" || left <= 0) {
-          clearInterval(polling);
-          polling = 0;
+        if (order.status !== "pending_payment" || now !== "pending") {
           if (order.status === "paid") toast("付款成功！", "success");
           else if (now === "failed" && before === "pending") toast("付款失敗，可再試一次", "warn");
-          draw();
+          break;
         }
-      } catch { /* keep trying */ }
-    }, 1000);
+      }
+    } finally {
+      if (!closed) draw(); // still "polling" here, so draw() does not start another
+      polling = false;
+    }
   }
 
   clear(root, box, h("p", {}, h("a", { class: "back", href: "#/orders" }, "回我的訂單")));
   order = await get(`/api/v1/orders/${orderId}`);
   try { event = await get(`/api/v1/events/${order.event_id}`); } catch { event = null; }
   draw();
-  return () => { clearInterval(timer); clearInterval(polling); };
+  return () => { clearInterval(timer); closed = true; };
 }

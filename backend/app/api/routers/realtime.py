@@ -36,6 +36,7 @@ import asyncio
 import contextlib
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from starlette.requests import HTTPConnection
 
 from app.auth.security import TokenClaims, decode_access_token
 from app.auth.service import Principal, resolve_principal
@@ -56,10 +57,11 @@ from app.realtime.hub import (
 router = APIRouter(tags=["realtime"])
 
 
-def get_hub(ws: WebSocket) -> Hub:
-    hub = getattr(ws.app.state, "hub", None)
+def get_hub(conn: HTTPConnection) -> Hub:
+    """This replica's hub (one per process), for a WebSocket or an HTTP request."""
+    hub = getattr(conn.app.state, "hub", None)
     if hub is None:
-        hub = ws.app.state.hub = Hub()
+        hub = conn.app.state.hub = Hub()
     return hub
 
 
