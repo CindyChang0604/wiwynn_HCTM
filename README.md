@@ -110,6 +110,16 @@ python -m app.worker.main                    # 另開終端機啟動 worker
 | User | `user@hctm.local` | `User#2026` | 建立活動、匯入座位、鎖位與付款；只能改自己的活動、看自己的訂單與活動報表 |
 | Viewer | `viewer@hctm.local` | `Viewer#2026` | 只能瀏覽活動、座位與所有活動報表 |
 
+**示範活動**：第一次啟動時，系統另外以 `user@hctm.local` 的名義建立 3 個活動，一進網站就有內容可看（表演者為虛構，場館為真實地點）：
+
+| 活動 | 狀態 | 座位 | 用途 |
+| --- | --- | --- | --- |
+| 霧島樂團《潮汐之間》2027 巡迴演唱會－台北站 | 開賣中 | 500 席、3 區 | 直接選位、下單、付款，看即時座位圖 |
+| 冬夜．布拉姆斯－北辰室內樂團 2027 新春音樂會 | 已發布，啟動約 3 小時後開賣 | 340 席、3 區 | 「下一場開賣」倒數 |
+| 舞台劇《末班車之後》2027 加演場 | 草稿 | 尚未匯入（區域 A、B、C） | 在「我的活動」匯入 `samples/seats_small.csv` 後發布 |
+
+開賣時間以第一次啟動的時間計算。之後重新啟動不會再建立，刪除後也不會補回；`APP_ENV=production` 或 `SEED_DEMO_EVENTS=false` 時不建立。要重新產生：`make reset` 後再 `docker compose up -d --build`。
+
 在 API 文件中試用：開啟 <http://localhost:8080/api/v1/docs> → `POST /api/v1/auth/login` 取得 `access_token` → 右上角 **Authorize** 貼上 token。
 
 ```bash
@@ -134,9 +144,9 @@ curl -s http://localhost:8080/api/v1/auth/me -H "Authorization: Bearer $TOKEN"
 
 | 想看什麼 | 怎麼做 |
 | --- | --- |
-| 即時座位圖 | 用 `user@hctm.local` 登入 → 活動 → 開賣中的活動。開兩個瀏覽器視窗看同一個活動，一邊下單，另一邊約 0.1 秒內就會變色 |
+| 即時座位圖 | 用 `user@hctm.local` 登入 → 活動 → 示範的開賣中演唱會。開兩個瀏覽器視窗看同一個活動，一邊下單，另一邊約 0.1 秒內就會變色 |
 | 下單與付款 | 在座位圖點選座位（最多 4 張），或切到「依區域配位」→ 下單 → 結帳頁有保留倒數 → 「模擬付款成功／失敗」→ 等待金流回呼 |
-| 活動管理 | 「我的活動」→ 建立活動 → 上傳 `samples/seats_small.csv`（可看到進度條與錯誤報告）→ 發布 → 下載銷售報表 |
+| 活動管理 | 「我的活動」→ 打開示範的草稿舞台劇（或自己建立活動）→ 上傳 `samples/seats_small.csv`（可看到進度條與錯誤報告）→ 發布 → 下載銷售報表 |
 | 即時監控與告警 | 用 `admin@hctm.local` 登入 → 監控：每秒 RPS、p50/p95/p99、錯誤率、連線數、業務指標；告警會即時跳出，可按「確認處理中」 |
 | 一個請求的完整經過 | 管理者 → 日誌：輸入任一回應的 `X-Request-ID`，依時間列出 API、worker、模擬金流的日誌 |
 | 使用者管理 | 管理者 → 使用者：改角色或停用，該使用者的登入立即失效 |
@@ -254,7 +264,7 @@ make test          # 等同 ./scripts/test.sh
 ./scripts/test.sh -k schema -x
 ```
 
-測試在獨立的 Docker Compose 專案（`hctm-test`）中執行，資料庫放在記憶體（tmpfs），跑完自動清除，不影響開發中的資料。CI（GitHub Actions）執行同一個指令，並另外驗證 `docker compose up -d --build` 能一鍵啟動。
+測試在獨立的 Docker Compose 專案中執行，每次執行各用一個專案（`hctm-test-<pid>`），資料庫放在記憶體（tmpfs），跑完自動清除（按 Ctrl+C 中斷也會清除），不影響開發中的資料；同時跑兩組測試也不會互相干擾。CI（GitHub Actions）執行同一個指令，並另外驗證 `docker compose up -d --build` 能一鍵啟動。
 
 ## 文件索引
 

@@ -111,6 +111,8 @@ class Settings(BaseSettings):
     seed_user_password: str = "User#2026"
     seed_viewer_email: str = "viewer@hctm.local"
     seed_viewer_password: str = "Viewer#2026"
+    # Three demo events on an empty database (never in production); see app/seed.py.
+    seed_demo_events: bool = True
 
     @model_validator(mode="after")
     def require_production_secrets(self):
@@ -124,11 +126,15 @@ class Settings(BaseSettings):
             if self.postgres_password:
                 required["POSTGRES_PASSWORD"] = self.postgres_password
             defaults = {"change-me", "change-me-too", "Admin#2026", "hctm", "hctm_app_dev_only"}
-            invalid = [name for name, value in required.items()
-                       if value in defaults or len(value) < 24]
+            invalid = [
+                name for name, value in required.items() if value in defaults or len(value) < 24
+            ]
             if len(set(required.values())) != len(required):
-                invalid.extend(name for name, value in required.items()
-                               if list(required.values()).count(value) > 1)
+                invalid.extend(
+                    name
+                    for name, value in required.items()
+                    if list(required.values()).count(value) > 1
+                )
             if invalid:
                 raise ValueError(
                     "Production requires distinct secrets of at least 24 characters: "
