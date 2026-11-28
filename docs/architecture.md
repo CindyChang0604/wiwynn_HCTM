@@ -65,7 +65,7 @@ flowchart LR
 
 | 服務 | 映像 / 建置 | 副本 | 對外埠 | 說明 |
 | --- | --- | --- | --- | --- |
-| `proxy` | nginx:1.27-alpine | 1 | 8080 | 前端靜態檔、`/api/`、`/ws/`、`/payment-mock/` |
+| `proxy` | nginx:1.28-alpine | 1 | 8080 | 前端靜態檔、`/api/`、`/ws/`、`/payment-mock/` |
 | `api` | `backend/`（target `base`） | 2（`API_REPLICAS`） | — | 記憶體上限 512MB |
 | `worker` | `backend/` | 1（`WORKER_REPLICAS`） | — | 可多副本，工作以 `SKIP LOCKED` 認領 |
 | `payment-mock` | `services/payment-mock/` | 1 | — | 經 proxy `/payment-mock/` 存取 |
