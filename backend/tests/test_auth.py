@@ -97,7 +97,12 @@ async def test_tampered_token_is_rejected(client, make_user, login):
     await make_user("a@x.com")
     headers = await login("a@x.com")
     token = headers["Authorization"].removeprefix("Bearer ")
-    r = await client.get(ME, headers={"Authorization": f"Bearer {token[:-2]}xx"})
+    # Change one signature character in the middle, to a different one. Not the
+    # last characters: base64url ignores the final character's padding bits, so
+    # "token[:-2] + 'xx'" decoded to the same signature about once in 1,000 runs.
+    i = len(token) - 10
+    tampered = token[:i] + ("A" if token[i] != "A" else "B") + token[i + 1 :]
+    r = await client.get(ME, headers={"Authorization": f"Bearer {tampered}"})
     assert r.status_code == 401
 
 
