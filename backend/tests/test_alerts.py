@@ -89,7 +89,9 @@ async def test_orders_stopping_while_traffic_continues(db):
 async def test_silent_process_and_clock_skew_are_per_instance(db):
     await put_rows(db, "api-1", seconds=[3])  # healthy
     await put_rows(db, "worker-1", seconds=[60], service="worker")  # silent for ~59 s
-    await put_rows(db, "api-slow", seconds=[25], lag=21.0)  # 20 s behind, delivered just now
+    # 20 s behind, delivered 3 s ago: well inside the 5 s silence threshold (4 s
+    # flaked once the current second's fraction and the round's own time were added)
+    await put_rows(db, "api-slow", seconds=[24], lag=21.0)
     events = await round_()
     (silent,) = fired(events, "instance_silent")
     assert silent["dedupe_key"] == "instance_silent:worker-1"
