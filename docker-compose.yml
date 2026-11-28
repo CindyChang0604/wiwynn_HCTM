@@ -27,11 +27,18 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-hctm}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hctm}
       POSTGRES_DB: ${POSTGRES_DB:-hctm}
+    # commit_delay/commit_siblings: when at least 5 other transactions are open,
+    # a committing transaction waits up to 200 µs so several commits share one
+    # WAL flush (group commit). Load test A spent ~half of its database wait
+    # time on WAL writes (LOADTEST.md §8.14). synchronous_commit stays on:
+    # an order or payment must survive a crash once acknowledged.
     command: >
       postgres
       -c max_connections=${POSTGRES_MAX_CONNECTIONS:-300}
       -c shared_buffers=256MB
       -c synchronous_commit=on
+      -c commit_delay=${POSTGRES_COMMIT_DELAY_US:-200}
+      -c commit_siblings=5
       -c shared_preload_libraries=pg_stat_statements
       -c pg_stat_statements.track=top
     ports:
