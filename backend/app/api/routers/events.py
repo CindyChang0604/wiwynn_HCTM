@@ -158,8 +158,9 @@ async def upload_event_image(
     if mime_type is None:
         raise AppError(422, "INVALID_IMAGE", "Unsupported image", "Use JPEG, PNG, GIF, or WebP.")
     await session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(concat('event-media:', :owner), 0))"),
-        {"owner": row.owner_id},
+        text("""SELECT pg_advisory_xact_lock(
+                    hashtextextended(concat('event-media:', CAST(:owner AS text)), 0))"""),
+        {"owner": str(row.owner_id)},
     )
     usage = (
         await session.execute(

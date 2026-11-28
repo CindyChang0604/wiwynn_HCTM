@@ -123,6 +123,19 @@ async def _discard_file(session: AsyncSession, job_id: int) -> None:
     await session.execute(text("DELETE FROM import_files WHERE job_id = :id"), {"id": job_id})
 
 
+async def _ensure_claim(session: AsyncSession, job_id: int, token: str) -> None:
+    """Stop a reclaimed worker before it reads job data or changes the event."""
+    current = (
+        await session.execute(
+            text("SELECT 1 FROM import_jobs WHERE id = :id AND locked_by = :token "
+                 "AND status = 'running'"),
+            {"id": job_id, "token": token},
+        )
+    ).scalar_one_or_none()
+    if current is None:
+        raise Abandoned()
+
+
 async def _creator_may_import(session: AsyncSession, user_id: int) -> bool:
     """DQ-5.2: a job runs with its creator's CURRENT rights, not those at
     upload time. A deactivated (or demoted to viewer) creator's job stops."""
@@ -146,12 +159,16 @@ async def process(job: dict, token: str) -> str:
     started = time.perf_counter()
     async with get_sessionmaker()() as session:
         try:
+            await _ensure_claim(session, job_id, token)
             # Serialise imports per event and block publish/zone edits meanwhile.
             event = (
                 await session.execute(
                     text("SELECT status FROM events WHERE id = :id FOR UPDATE"), {"id": event_id}
                 )
             ).first()
+            # The claim can be reclaimed while this worker waits for the event
+            # row lock. Check again before touching the file or job state.
+            await _ensure_claim(session, job_id, token)
             if event is None or event.status != "draft":
                 await _finish(session, job_id, token, "failed", processed=0, inserted=0,
                               errors=0, message="event is no longer a draft")  # fmt: skip

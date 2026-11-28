@@ -92,10 +92,11 @@ async def create_job(
     uploads: the unique (event_id, file_sha256) constraint decides."""
     event = await _event_for_import(session, principal, event_id)
     await session.execute(
-        text(
-            "SELECT pg_advisory_xact_lock(hashtextextended(concat('import-storage:', :owner), 0))"
-        ),
-        {"owner": event.owner_id},
+        # concat() takes "any": the parameter needs an explicit type, or
+        # PostgreSQL cannot plan the statement and every upload fails.
+        text("""SELECT pg_advisory_xact_lock(
+                    hashtextextended(concat('import-storage:', CAST(:owner AS text)), 0))"""),
+        {"owner": str(event.owner_id)},
     )
     fmt = detect_format(filename, content_type, content[:64])
     total = estimate_rows(content, fmt)
