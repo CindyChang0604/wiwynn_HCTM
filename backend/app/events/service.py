@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import ensure_owner_or_admin
 from app.auth.service import Principal
+from app.core.db import plan_with_actual_values
 from app.core.errors import AppError
 from app.core.pagination import decode_cursor, encode_cursor, fingerprint
 from app.schemas.events import EventCreate, EventPatch
@@ -52,6 +53,7 @@ def _row_to_dict(row) -> dict[str, Any]:
 
 
 async def get_event(session: AsyncSession, principal: Principal, event_id: int) -> dict:
+    await plan_with_actual_values(session)  # seat count of one event (§8.13)
     row = (
         await session.execute(
             text(_EVENT_SELECT + f"WHERE e.id = :id AND {_VISIBLE}"),
@@ -276,6 +278,7 @@ async def publish_event(session: AsyncSession, principal: Principal, event_id: i
     current = await _lock_for_change(session, principal, event_id)
     if current.status != "draft":
         raise AppError(409, "INVALID_STATE", "Event is already published")
+    await plan_with_actual_values(session)  # seat count of one event (§8.13)
     blockers = (
         await session.execute(
             text("""SELECT

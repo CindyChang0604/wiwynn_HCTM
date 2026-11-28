@@ -168,14 +168,20 @@ async def test_hot_lookups_have_an_index(db, table, column):
     assert found >= 1, f"{table}({column}) has no index"
 
 
-async def test_connections_plan_with_actual_parameters():
+async def test_event_reads_plan_with_actual_parameters_for_that_transaction_only():
     """Generic plans ignore parameter values; with seats spread very unevenly
     over events, "count seats of event $1" became a full parallel scan
-    (LOADTEST.md §8.13). Every pooled connection must plan per call."""
+    (LOADTEST.md §8.13). Event reads plan per call, but only inside their own
+    transaction: on the buying path a custom plan trusted stale statistics and
+    scanned every order of a just-opened sale (§8.14)."""
     from sqlalchemy import text
 
-    from app.core.db import get_sessionmaker
+    from app.core.db import get_sessionmaker, plan_with_actual_values
 
+    show = text("SHOW plan_cache_mode")
     async with get_sessionmaker()() as session:
-        mode = (await session.execute(text("SHOW plan_cache_mode"))).scalar_one()
-    assert mode == "force_custom_plan"
+        assert (await session.execute(show)).scalar_one() == "auto"
+        await plan_with_actual_values(session)
+        assert (await session.execute(show)).scalar_one() == "force_custom_plan"
+        await session.commit()
+        assert (await session.execute(show)).scalar_one() == "auto"
